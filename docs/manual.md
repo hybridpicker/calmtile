@@ -40,7 +40,7 @@ calmtile needs two permissions, both under System Settings → Privacy & Securit
 - **Input Monitoring**: macOS may ask for it when the key tap is installed.
 
 Grant them, then start calmtile again. The menu bar shows `▦ 1`: the current workspace. `▦ ⏸` means
-tiling is paused, `🔒` that another app holds secure keyboard entry (section 10).
+tiling is paused.
 
 Start at login is off by default. The menu item **Start at login** (or `calmtile --install-login`) writes
 `~/Library/LaunchAgents/local.calmtile.plist`; the same item removes it.
@@ -324,8 +324,8 @@ does the job without touching the system.
 
 **A hotkey does nothing.**
 
-- The menu bar shows `🔒`: an app holds secure keyboard entry (a password field, a password manager,
-  Terminal's "Secure Keyboard Entry"). macOS delivers keys to no hotkey tool at all; the menu names the app.
+- An app holds secure keyboard entry (a password field, a password manager, Terminal's "Secure Keyboard
+  Entry"). macOS delivers keys to no hotkey tool at all; calmtile's menu then says so and names the app.
   Hotkeys return when it ends.
 - A `passthroughApps` app is frontmost: by design.
 - Another hotkey tool (AeroSpace, yabai, Karabiner, Raycast) started after calmtile and sees the key first.
@@ -335,8 +335,8 @@ does the job without touching the system.
 - `⌘6…9` in desktops mode: above `desktops` (5) the keys are left to the app on purpose.
 
 **The Apple menu or calmtile's menu cannot be reached.** The bar covers the hidden menu bar (section 4).
-Use the launcher for calmtile's actions, or set `"bar": false` and press `⌃⌥R`. The `🔒` and `▦ ⏸` signs above
-are in that menu bar too.
+Use the launcher for calmtile's actions, or set `"bar": false` and press `⌃⌥R`. The `▦ ⏸` sign above
+is in that menu bar too.
 
 **A window stays smaller or larger than its tile.** Larger: the app's minimum size, see section 7; the
 neighbours should have made room, and in parked mode the window moves to a workspace with room. A few

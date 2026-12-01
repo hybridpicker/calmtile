@@ -27,7 +27,7 @@ final class StatusBlock {
         didSet { panel.backgroundColor = color; view.background = color; view.needsDisplay = true }
     }
 
-    /// `workspace` is the status item's title ("▦ 1", "▦ ⏸", with "🔒" during secure input).
+    /// `workspace` is the status item's title ("▦ 1", "▦ ⏸").
     func show(workspace: String) {
         guard let main = NSScreen.screens.first else { hide(); return }
         let menuBar = main.frame.maxY - main.visibleFrame.maxY
