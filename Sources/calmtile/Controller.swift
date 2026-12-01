@@ -1637,7 +1637,8 @@ final class Controller {
     }
 
     /// Secure Keyboard Entry (Terminal's menu item, password fields, password managers) stops every event tap from
-    /// receiving keys; hotkeys silently "do nothing" until it ends. Say so in the menu bar and the log.
+    /// receiving keys; hotkeys silently "do nothing" until it ends. Say so in calmtile's menu and the log (no sign in
+    /// the menu bar: it came and went with every password field).
     private func watchSecureInput() {
         let on = IsSecureEventInputEnabled()
         guard on != secureInput else { return }
@@ -1653,9 +1654,8 @@ final class Controller {
 
     private func updateStatus() {
         // □ instead of ▦ (no grid) while the current workspace is free.
-        var title = paused ? "\u{25A6} \u{23F8}"
+        let title = paused ? "\u{25A6} \u{23F8}"
             : "\(engine.isFree(engine.currentWorkspace) ? "\u{25A1}" : "\u{25A6}") \(engine.currentWorkspace)"
-        if secureInput { title += " \u{1F512}" }
         if statusItem?.button?.title != title { statusItem?.button?.title = title }
     }
 

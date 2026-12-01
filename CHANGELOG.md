@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The status no longer shows `🔒` while an app holds secure keyboard entry: it flickered in and out with every
+  password field. calmtile's menu and the log still say when hotkeys are blocked and by which app.
 - New `"cornerMasks": <radius>`: corners in the backdrop's colour laid over every tile's corners, for apps that
   paint their own corner (a GTK 4 window kept a light patch next to its rounded corner that the backdrop beneath
   cannot reach). Corners under another window are left alone.
