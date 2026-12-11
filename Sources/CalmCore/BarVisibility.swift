@@ -10,4 +10,9 @@ public enum BarVisibility {
     public static func menuBarExtrasShown(hideWhenMirrored: Bool, mirrored: Bool) -> Bool {
         return !(hideWhenMirrored && mirrored)
     }
+
+    /// macOS's own menu bar is set to hide while mirrored (`hideMenuBarWhenMirrored`), and given back otherwise.
+    public static func hidesMenuBar(enabled: Bool, mirrored: Bool) -> Bool {
+        return enabled && mirrored
+    }
 }

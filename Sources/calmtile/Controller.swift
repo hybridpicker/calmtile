@@ -130,6 +130,7 @@ final class Controller {
         setUpMenu()
         updateSpotlight()
         updateGestures()
+        updateMenuBarHiding()
         installTerminationHandlers()
         launcher.provider = { [weak self] appsOnly in self?.launcherItems(appsOnly: appsOnly) ?? [] }
         Apps.refresh()   // warm the application list before the first ⌘Space
@@ -231,6 +232,7 @@ final class Controller {
         spotlightOn = config.spotlightAppsOnly
         updateSpotlight()
         updateGestures()
+        updateMenuBarHiding()
         monitorsDirty = true
         applied = [:]
         reportConfigProblems(problems)
@@ -841,12 +843,22 @@ final class Controller {
             self.mirrored = now
             Log.write("displays \(now ? "mirrored" : "no longer mirrored"): top strips \(self.menuBarExtrasShown ? "shown" : "hidden")")
             self.monitorsDirty = true
+            self.updateMenuBarHiding()
             self.updateBar()
             self.updateMenuBarStrip()
             self.requestTick()
         }
         mirrorCheck = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    /// `hideMenuBarWhenMirrored`: macOS's menu bar hides while mirrored; the next tick sees the larger usable area.
+    private func updateMenuBarHiding() {
+        if BarVisibility.hidesMenuBar(enabled: config.hideMenuBarWhenMirrored, mirrored: mirrored) {
+            MenuBarHiding.hide()
+        } else {
+            MenuBarHiding.restore()
+        }
     }
 
     /// The bar (`bar`): which workspaces exist, which one is shown, which have windows.
@@ -1663,7 +1675,7 @@ final class Controller {
         for sig in [SIGTERM, SIGINT, SIGHUP] {
             signal(sig, SIG_IGN)
             let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-            src.setEventHandler { SpotlightMode.restore(); SpotlightShortcut.restore(); FourFingerGestures.restore(); exit(0) }
+            src.setEventHandler { SpotlightMode.restore(); SpotlightShortcut.restore(); FourFingerGestures.restore(); MenuBarHiding.restore(); exit(0) }
             src.resume()
             signalSources.append(src)
         }
@@ -1671,6 +1683,7 @@ final class Controller {
             SpotlightMode.restore()
             SpotlightShortcut.restore()
             FourFingerGestures.restore()
+            MenuBarHiding.restore()
         }
     }
 

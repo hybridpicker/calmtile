@@ -769,6 +769,9 @@ do {
     check(!BarVisibility.menuBarExtrasShown(hideWhenMirrored: true, mirrored: true), "menu bar strip and status go while mirrored")
     check(BarVisibility.menuBarExtrasShown(hideWhenMirrored: true, mirrored: false), "and come back after")
     check(BarVisibility.menuBarExtrasShown(hideWhenMirrored: false, mirrored: true), "unless hideBarWhenMirrored is false")
+    check(BarVisibility.hidesMenuBar(enabled: true, mirrored: true), "the macOS menu bar hides while mirrored")
+    check(!BarVisibility.hidesMenuBar(enabled: true, mirrored: false), "and is given back after")
+    check(!BarVisibility.hidesMenuBar(enabled: false, mirrored: true), "unless hideMenuBarWhenMirrored is false")
 }
 
 if failures == 0 {
