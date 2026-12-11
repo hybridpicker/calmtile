@@ -25,7 +25,10 @@ enum Screens {
         let barBottom = barHeight > 0 ? barFrame(height: barHeight)?.maxY ?? 0 : 0
         let ordered = [main] + all.dropFirst().sorted { $0.frame.minX < $1.frame.minX }
         return ordered.enumerated().map { (i, s) in
-            let v = s.visibleFrame
+            var v = s.visibleFrame
+            // The menu bar calmtile hid while mirrored: AppKit keeps the old usable area until something else
+            // changes the screens, so the top of the main display is taken from the screen itself.
+            if i == 0, MenuBarHiding.active { v = CGRect(x: v.minX, y: v.minY, width: v.width, height: s.frame.maxY - v.minY) }
             let y = mainHeight - v.maxY
             let top = i == 0 ? max(0, barBottom - y) : 0
             return Monitor(id: i, frame: Monitor.aligned(CGRect(x: v.minX, y: y + top, width: v.width,
