@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- New `"hideMenuBarWhenMirrored"` (default `true`): macOS's menu bar is set to hide while the screen is mirrored
-  and put back afterwards, so nothing but the windows shows on a projector.
+- New `"hideMenuBarWhenMirrored"` (default `true`): macOS's menu bar is set to hide while the screen is mirrored,
+  also over apps in full screen, and put back afterwards, so nothing but the windows shows on a projector.
 - New `"hideBarWhenMirrored"` (default `true`): the bar, the `menuBarBackground` strip and the `menuBarStatus`
   block go away while the screen is mirrored, for example to a projector, and the tiles use the full height. It comes back when mirroring stops or the projector is unplugged.
 - The status no longer shows `🔒` while an app holds secure keyboard entry: it flickered in and out with every
