@@ -29,10 +29,12 @@ enum MenuBarHiding {
             CFPreferencesSetAppValue(key as CFString, value.map { $0 as CFPropertyList }, kCFPreferencesAnyApplication)
         }
         CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
-        // What System Settings sends: the window server picks the new values up at once.
-        DistributedNotificationCenter.default().postNotificationName(
-            NSNotification.Name("AppleInterfaceMenuBarHidingChangedNotification"), object: nil, userInfo: nil,
-            deliverImmediately: true)
+        // What System Settings sends, one for each key: running apps pick the new values up at once. Without the
+        // second, an app already running kept its black menu bar in full screen until it was restarted.
+        for name in ["AppleInterfaceMenuBarHidingChangedNotification", "AppleInterfaceFullScreenMenuBarVisibilityChangedNotification"] {
+            DistributedNotificationCenter.default().postNotificationName(NSNotification.Name(name), object: nil,
+                                                                         userInfo: nil, deliverImmediately: true)
+        }
     }
 
     /// Hide the menu bar, also in full screen. Settings that are already so are the user's and left alone. Idempotent.
