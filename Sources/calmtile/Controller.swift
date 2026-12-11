@@ -95,6 +95,10 @@ final class Controller {
     private var barShown: Bool {
         return BarVisibility.shown(enabled: config.bar, hideWhenMirrored: config.hideBarWhenMirrored, mirrored: mirrored)
     }
+    /// The menu bar strip and the status block, which also go while mirrored.
+    private var menuBarExtrasShown: Bool {
+        return BarVisibility.menuBarExtrasShown(hideWhenMirrored: config.hideBarWhenMirrored, mirrored: mirrored)
+    }
     private var lastWindowCount = -1
     private var windowCountLogged = Date.distantPast
     private var lastTrusted: Bool?
@@ -813,14 +817,14 @@ final class Controller {
     private func updateMenuBarStrip() {
         let color = config.menuBarBackground.flatMap { NSColor(hex: $0) }
         if let color { menuBarStrip.color = color }
-        menuBarStrip.update(enabled: color != nil && !barShown)
+        menuBarStrip.update(enabled: color != nil && !barShown && menuBarExtrasShown)
         statusBlock.color = color ?? .black
     }
 
     /// calmtile's status block over the menu bar's status items (`menuBarStatus`). Not over a fullscreen app's
     /// Space or Mission Control, where the menu bar is not shown in its place.
     private func updateStatusBlock() {
-        guard config.menuBarStatus, !barShown, !overview, !Spaces.fullscreenSpaceActive() else { statusBlock.hide(); return }
+        guard config.menuBarStatus, !barShown, menuBarExtrasShown, !overview, !Spaces.fullscreenSpaceActive() else { statusBlock.hide(); return }
         statusBlock.show(workspace: statusItem?.button?.title ?? "\u{25A6} \(engine.currentWorkspace)")
     }
 
@@ -835,7 +839,7 @@ final class Controller {
             let now = Screens.mirrored()
             guard now != self.mirrored else { return }
             self.mirrored = now
-            Log.write("displays \(now ? "mirrored" : "no longer mirrored"): bar \(self.barShown ? "shown" : "hidden")")
+            Log.write("displays \(now ? "mirrored" : "no longer mirrored"): top strips \(self.menuBarExtrasShown ? "shown" : "hidden")")
             self.monitorsDirty = true
             self.updateBar()
             self.updateMenuBarStrip()

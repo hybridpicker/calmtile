@@ -766,6 +766,9 @@ do {
     check(BarVisibility.shown(enabled: true, hideWhenMirrored: false, mirrored: true), "hideBarWhenMirrored false keeps it")
     check(!BarVisibility.shown(enabled: false, hideWhenMirrored: true, mirrored: false), "bar off stays off")
     check(!BarVisibility.shown(enabled: false, hideWhenMirrored: false, mirrored: true), "bar off stays off while mirrored")
+    check(!BarVisibility.menuBarExtrasShown(hideWhenMirrored: true, mirrored: true), "menu bar strip and status go while mirrored")
+    check(BarVisibility.menuBarExtrasShown(hideWhenMirrored: true, mirrored: false), "and come back after")
+    check(BarVisibility.menuBarExtrasShown(hideWhenMirrored: false, mirrored: true), "unless hideBarWhenMirrored is false")
 }
 
 if failures == 0 {
