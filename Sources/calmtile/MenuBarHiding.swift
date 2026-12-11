@@ -5,7 +5,9 @@ import AppKit
 /// afterwards. A system setting, so the original is saved first in ~/.config/calmtile/menubar-backup.plist; a backup
 /// that exists is never overwritten and is restored at the next start after a crash.
 enum MenuBarHiding {
-    private static let key = "_HIHideMenuBar" as CFString
+    /// (key, value while mirrored): "Automatically hide and show the menu bar", and "Show menu bar in full screen",
+    /// which otherwise keeps a black menu bar over an app in full screen (Chrome, a presentation).
+    private static let targets: [(key: String, hidden: Bool)] = [("_HIHideMenuBar", true), ("AppleMenuBarVisibleInFullscreen", false)]
 
     static var backupPath: String {
         return NSString(string: "~/.config/calmtile/menubar-backup.plist").expandingTildeInPath
@@ -17,27 +19,31 @@ enum MenuBarHiding {
     /// set to hide (only the other way round), so `Screens.monitors` takes the full height while this is set.
     private(set) static var active = hasBackup
 
-    private static func current() -> Bool? {
+    private static func read(_ key: String) -> Bool? {
         CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
-        return (CFPreferencesCopyAppValue(key, kCFPreferencesAnyApplication) as? NSNumber)?.boolValue
+        return (CFPreferencesCopyAppValue(key as CFString, kCFPreferencesAnyApplication) as? NSNumber)?.boolValue
     }
 
-    private static func set(_ value: Bool?) {
-        CFPreferencesSetAppValue(key, value.map { $0 as CFPropertyList }, kCFPreferencesAnyApplication)
+    private static func write(_ values: [String: Bool?]) {
+        for (key, value) in values {
+            CFPreferencesSetAppValue(key as CFString, value.map { $0 as CFPropertyList }, kCFPreferencesAnyApplication)
+        }
         CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
-        // What System Settings sends: the window server picks the new value up at once.
+        // What System Settings sends: the window server picks the new values up at once.
         DistributedNotificationCenter.default().postNotificationName(
             NSNotification.Name("AppleInterfaceMenuBarHidingChangedNotification"), object: nil, userInfo: nil,
             deliverImmediately: true)
     }
 
-    /// Hide the menu bar unless it already hides (then it is the user's choice and left alone). Idempotent.
+    /// Hide the menu bar, also in full screen. Settings that are already so are the user's and left alone. Idempotent.
     static func hide() {
         guard !hasBackup else { active = true; return }
-        let original = current()
-        guard original != true else { return }
-        // "set": whether the key existed; an unset key is removed again on restore.
-        let saved: [String: Any] = original.map { ["set": true, "value": $0] } ?? ["set": false]
+        let change = targets.filter { read($0.key) != $0.hidden }
+        guard !change.isEmpty else { return }
+        // key -> original value; a key that was not set is left out and removed again on restore.
+        var saved = [String: Any]()
+        for t in change { if let v = read(t.key) { saved[t.key] = v } }
+        saved["changed"] = change.map { $0.key }
         do {
             try FileManager.default.createDirectory(atPath: (backupPath as NSString).deletingLastPathComponent,
                                                     withIntermediateDirectories: true)
@@ -47,20 +53,21 @@ enum MenuBarHiding {
             Log.write("menu bar: cannot write backup, leaving it alone")
             return
         }
-        set(true)
+        write(Dictionary(uniqueKeysWithValues: change.map { ($0.key, Optional($0.hidden)) }))
         active = true
         Log.write("menu bar: hidden while mirrored")
     }
 
-    /// Put the original value back and drop the backup.
+    /// Put the original values back and drop the backup.
     static func restore() {
         guard hasBackup else { return }
         guard let data = FileManager.default.contents(atPath: backupPath),
-              let saved = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any] else {
+              let saved = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
+              let changed = saved["changed"] as? [String] else {
             Log.write("menu bar: backup unreadable, kept at \(backupPath)")
             return
         }
-        set((saved["set"] as? Bool) == true ? (saved["value"] as? Bool ?? false) : nil)
+        write(Dictionary(uniqueKeysWithValues: changed.map { ($0, saved[$0] as? Bool) }))
         try? FileManager.default.removeItem(atPath: backupPath)
         active = false
         Log.write("menu bar: restored")
