@@ -33,6 +33,18 @@ enum Screens {
         }
     }
 
+    /// Whether any display is mirrored: in a mirror set or showing another display's picture (a projector set to
+    /// mirror). The online list, because a display mirrored in hardware is not in the active one.
+    static func mirrored() -> Bool {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return false }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return false }
+        return ids.prefix(Int(count)).contains {
+            CGDisplayIsInMirrorSet($0) != 0 || CGDisplayMirrorsDisplay($0) != kCGNullDirectDisplay
+        }
+    }
+
     /// Right and bottom edge of the main display (the whole screen, not the usable area), in Accessibility coordinates.
     static func physicalEdges() -> (right: CGFloat, bottom: CGFloat) {
         guard let main = NSScreen.screens.first else { return (0, 0) }
