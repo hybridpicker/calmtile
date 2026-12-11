@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New `"hideBarWhenMirrored"` (default `true`): the bar goes away while the screen is mirrored, for example to
+  a projector, and the tiles use the full height. It comes back when mirroring stops or the projector is unplugged.
 - The status no longer shows `🔒` while an app holds secure keyboard entry: it flickered in and out with every
   password field. calmtile's menu and the log still say when hotkeys are blocked and by which app.
 - New `"cornerMasks": <radius>`: corners in the backdrop's colour laid over every tile's corners, for apps that
