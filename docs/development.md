@@ -206,6 +206,23 @@ On 5 Nov 2026 (third run, test desktop 5, `move-to-workspace 4` from the command
 
 On 6 Nov 2026 (desktops mode, no gaps, `scripts/screenshots.sh` on an empty desktop, edges read from the pixels of `tiling.png`): Terminal takes 716 × 444 of a 720 × 450 tile and sits at x 724-1440, y 456-900; Word reaches x 724 and Chrome y 456. The three windows meet with no strip and no overlap, and Terminal reaches both screen edges. The launcher picture was only looked at. Neither picture shows a user name.
 
+On 11 Dec 2026 (MacBook Pro M1, Epson EH-TW7000 mirrored at 1920 × 1080, config with `"bar": false`,
+`menuBarBackground` and `menuBarStatus`, the owner at the projector):
+
+- Mirroring is seen (`CGDisplayIsInMirrorSet` on both displays, the projector the master). With calmtile
+  started while mirrored, its only window on screen was the backdrop: no strip, no status block.
+- `hideMenuBarWhenMirrored`: `_HIHideMenuBar` 1 and `AppleMenuBarVisibleInFullscreen` 0 were set and the
+  backup held the originals (0 and 1); a tiled window then covered 0-1080. Without the full-height override in
+  `Screens.monitors` it stayed at y 30: a running app's `visibleFrame` keeps the menu bar's strip when the menu
+  bar starts hiding (it does update when the menu bar shows again).
+- Chrome in macOS's full screen and a YouTube video in full screen showed no menu bar, without restarting
+  Chrome, once the second notification (`AppleInterfaceFullScreenMenuBarVisibilityChangedNotification`) was
+  posted; before that a running Chrome kept a black menu bar until it was restarted.
+- Projector unplugged and plugged again: everything came back and went again (owner, by eye).
+- A quit restores the settings while still mirrored (seen in the log at 09:04).
+
+Not verified: a second, extended (not mirrored) display with the projector, AirPlay mirroring, Keynote.
+
 Not verified yet:
 
 - A window that snaps in parked mode, on a second display, after a resize by hand or beside a second Terminal (self-tests only, the second display and the resize not even there). Terminal beside two apps in desktops mode was measured, see above.
