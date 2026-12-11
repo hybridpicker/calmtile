@@ -372,6 +372,32 @@ alone for a few seconds (`app … did not answer … left alone` in the log) and
 known state. A key that could not be handled for more than a second is dropped instead of running late
 (`hotkey … dropped`), and of several waiting workspace keys only the last one runs.
 
+**Presenting on a projector.** With the defaults nothing needs to be done:
+
+1. Start calmtile first, then plug in the projector and set System Settings → Displays to mirror. About a
+   second later calmtile's bar, the `menuBarBackground` strip and the `menuBarStatus` block are gone, macOS's
+   menu bar hides (also over apps in full screen), and the tiles reach the top edge. The log says
+   `displays mirrored` and `menu bar: hidden while mirrored`.
+2. Full screen as you like: `⌥F` keeps the window on its workspace, so `⌘1…9` and back work, but the app's
+   own toolbar stays (Chrome's tabs). macOS's full screen (`⌃⌘F`, a YouTube video) shows only the page, in a
+   Space of its own: `⌘1…9` leaves it, `⌘Tab` to the app goes back. Four-finger swipes are off while
+   calmtile runs.
+3. Unplug the projector or stop mirroring: everything comes back by itself (`displays no longer mirrored`,
+   `menu bar: restored`).
+
+If something still shows at the top:
+
+- The menu bar slides in while the pointer touches the top edge: macOS does that with any hidden menu bar.
+  Move the pointer away.
+- Quitting calmtile restores your own menu bar settings at once, also while mirrored: keep it running
+  during the talk (`▦` in the menu bar, or `pgrep -l calmtile`).
+- The log has no `menu bar: hidden while mirrored`: `"hideMenuBarWhenMirrored": false` in the config, or the
+  menu bar already hid (then it is left alone).
+- A thick black band at the top and bottom of the Mac's own screen only: the Mac's screen has another shape
+  than the projector's 16:9 picture. The projector shows the full picture; nothing to fix.
+- After a crash during the talk the menu bar stays hidden until calmtile starts again without mirroring,
+  which restores it from `~/.config/calmtile/menubar-backup.plist`.
+
 **Log.** `~/Library/Logs/calmtile.log`: actions, permission state, desktop re-homings, the window count
 (at most once a minute), and every step of the loop that took long, with the app it waited on. Window
 titles are never written. `CALMTILE_DEBUG=1` in the environment adds placements with frames and a profile
@@ -380,12 +406,12 @@ line every 20 ticks (see docs/development.md).
 ## 11. Undo everything
 
 - **Pause:** `⌃⌥P` or the menu item. Windows stay where they are; nothing is intercepted except `⌃⌥P`.
-- **Quit:** the menu item **Quit calmtile** (`⌘Q` in the menu), or the action of that name in the launcher. The Spotlight setting is restored if it was
-  changed. Parked windows stay parked at the corner until you move them; the easiest way is to start
+- **Quit:** the menu item **Quit calmtile** (`⌘Q` in the menu), or the action of that name in the launcher. The Spotlight setting, the
+  four-finger gestures and the menu bar settings changed while mirrored are restored. Parked windows stay parked at the corner until you move them; the easiest way is to start
   calmtile again and press `⌘1…9`, or to drag them back.
 - **Login item:** the menu item **Start at login** (`calmtile --uninstall-login`).
-- **Settings and state:** `~/.config/calmtile/` (config, theme, desktop numbers, launcher usage, Spotlight
-  backup) and
+- **Settings and state:** `~/.config/calmtile/` (config, theme, desktop numbers, launcher usage, Spotlight,
+  gesture and menu bar backups) and
   `~/Library/Logs/calmtile.log`. Delete them and calmtile starts from the defaults.
 - **Permissions:** remove calmtile under System Settings → Privacy & Security → Accessibility and Input
   Monitoring.
