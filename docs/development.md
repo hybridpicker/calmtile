@@ -19,10 +19,10 @@ again after each build.
 
 - `Sources/CalmCore` – dwindle tree (`DwindleTree.swift`), workspaces, focus and layout decisions
   (`Engine.swift`), fuzzy matching and the result order for the launcher (`Fuzzy.swift`), application names
-  in the user's language read from the app's bundle (`AppNames.swift`), themes, the Spotlight category list.
-  No AppKit.
+  in the user's language read from the app's bundle (`AppNames.swift`), themes, the Spotlight category list,
+  whether the bar and the menu bar show while mirrored (`BarVisibility.swift`). No AppKit.
 - `Sources/calmcore-selftest` – the checks `scripts/build.sh` runs before every build (layout, workspaces,
-  focus, scratchpad, minimum sizes, monitors, launcher matching, translated application names).
+  focus, scratchpad, minimum sizes, monitors, launcher matching, translated application names, the bar while mirrored).
 - `assets` – the logo and the app icon, both written by `swift scripts/make-icon.swift` from one list of
   tiles; run it from the top of the repository after changing them. `scripts/build.sh` copies the icon into
   the app.
@@ -31,7 +31,7 @@ again after each build.
   thread), `Controller.swift` (the loop that reconciles windows, applies the plan, handles actions, menu bar,
   mouse; the window listing of each tick runs on a serial queue of its own and the rest on the main thread), `Spaces.swift` (real desktops: window server calls, Mission Control through the Dock's
   accessibility tree, system shortcut state), `Launcher.swift`, `Config.swift`, `Border.swift`,
-  `Spotlight.swift`, `LoginItem.swift`, `Log.swift` (the log file), `Profile.swift` (the profile line),
+  `Spotlight.swift`, `MenuBarHiding.swift` (macOS's menu bar while mirrored, with its backup), `LoginItem.swift`, `Log.swift` (the log file), `Profile.swift` (the profile line),
   `main.swift` (one-shot commands and test aids).
 
 ## Log and debugging
