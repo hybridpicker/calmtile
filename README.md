@@ -38,6 +38,9 @@ A personal daily driver, young, with rough edges:
   involved) or real macOS desktops with `"useSpaces": true` ([how](docs/desktops.md)), five of them by default.
 - **A bar at the top** (`"bar": true`), as in Omarchy: workspaces, day and time, battery. The tiles start
   below it, and it covers the menu bar macOS slides in at the top edge.
+- **Projector-ready.** While the screen is mirrored to a projector, the bar, the menu bar strip and macOS's
+  own menu bar go away (also over apps in full screen) and come back when it is unplugged
+  ([how](docs/manual.md#10-troubleshooting)).
 - **Keyboard focus, swap and resize**, and `⌘⌥` + mouse drag to move or resize.
 - **Launchers.** `⌘Space` lists applications only; `⌃⌥Space` lists windows, applications, actions and themes.
 - **Scratchpad** and a drop-down terminal.
@@ -139,7 +142,9 @@ every window. What calmtile does with them, so that you can check it in the code
   and `/usr/bin/killall` (to restart Spotlight when you switch on `spotlightAppsOnly`).
 - **Files it writes:** the log, `~/.config/calmtile/desktops.json` (desktop numbers),
   `launcher-usage.json` (how often you start each app, by name), the LaunchAgent if you enable start at
-  login, and the Spotlight preference if you enable `spotlightAppsOnly` (restored on quit).
+  login, and the Spotlight preference if you enable `spotlightAppsOnly` (restored on quit). While the screen
+  is mirrored it sets macOS's two menu bar hiding preferences (`hideMenuBarWhenMirrored`), keeping the
+  originals in `~/.config/calmtile/menubar-backup.plist` until they are restored.
 
 ## Documentation
 

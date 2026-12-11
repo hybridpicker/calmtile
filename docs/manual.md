@@ -16,6 +16,8 @@ your attention on the work in them.
   A window belongs to exactly one workspace (or to the scratchpad).
 - **A bar at the top** (`"bar": true`), as in Omarchy: workspaces, day and time, battery, black with white text.
   The tiles start below it (section 4).
+- **On a projector** the top is left free: while the screen is mirrored the bar, the menu bar strip and
+  macOS's menu bar go away and come back afterwards (section 10, "Presenting on a projector").
 - **Two ways to run workspaces.** By default all workspaces share one macOS desktop and the windows of
   inactive workspaces are parked just off the bottom-right corner (one pixel stays visible). With
   `"useSpaces": true` every workspace is a real macOS desktop instead; see [desktops.md](desktops.md).
