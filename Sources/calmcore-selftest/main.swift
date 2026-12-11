@@ -759,6 +759,15 @@ do {
     check(localizedAppName(at: root.appendingPathComponent("Missing.app"), preferredLanguages: de) == nil, "a missing app gives none")
 }
 
+// The bar while the screen is mirrored (a projector)
+do {
+    check(BarVisibility.shown(enabled: true, hideWhenMirrored: true, mirrored: false), "the bar shows without mirroring")
+    check(!BarVisibility.shown(enabled: true, hideWhenMirrored: true, mirrored: true), "the bar goes while mirrored")
+    check(BarVisibility.shown(enabled: true, hideWhenMirrored: false, mirrored: true), "hideBarWhenMirrored false keeps it")
+    check(!BarVisibility.shown(enabled: false, hideWhenMirrored: true, mirrored: false), "bar off stays off")
+    check(!BarVisibility.shown(enabled: false, hideWhenMirrored: false, mirrored: true), "bar off stays off while mirrored")
+}
+
 if failures == 0 {
     print("OK - \(checks) checks passed")
 } else {

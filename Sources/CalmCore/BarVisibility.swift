@@ -1,0 +1,7 @@
+/// Whether calmtile's bar (`bar`) is shown, from the config and the displays. While the screen is mirrored (a
+/// projector showing the same picture) the bar goes with `hideBarWhenMirrored`, and the tiles take its room.
+public enum BarVisibility {
+    public static func shown(enabled: Bool, hideWhenMirrored: Bool, mirrored: Bool) -> Bool {
+        return enabled && !(hideWhenMirrored && mirrored)
+    }
+}

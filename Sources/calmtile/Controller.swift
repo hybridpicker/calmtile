@@ -88,6 +88,13 @@ final class Controller {
     /// Menu toggle for this run; starts from `spotlightAppsOnly` and follows it on reload.
     private var spotlightOn = false
     private var monitorsDirty = true
+    /// A display is mirrored (`Screens.mirrored`); read again a moment after the displays change.
+    private var mirrored = false
+    private var mirrorCheck: DispatchWorkItem?
+    /// The bar is up: `bar`, unless the screen is mirrored and `hideBarWhenMirrored` takes it away.
+    private var barShown: Bool {
+        return BarVisibility.shown(enabled: config.bar, hideWhenMirrored: config.hideBarWhenMirrored, mirrored: mirrored)
+    }
     private var lastWindowCount = -1
     private var windowCountLogged = Date.distantPast
     private var lastTrusted: Bool?
@@ -101,7 +108,10 @@ final class Controller {
         config = cfg
         startProblems = problems
         spotlightOn = cfg.spotlightAppsOnly
-        engine = Engine(monitors: Screens.monitors(barHeight: cfg.bar ? cfg.barHeight : 0))
+        let mirroredNow = Screens.mirrored()
+        mirrored = mirroredNow
+        let barNow = BarVisibility.shown(enabled: cfg.bar, hideWhenMirrored: cfg.hideBarWhenMirrored, mirrored: mirroredNow)
+        engine = Engine(monitors: Screens.monitors(barHeight: barNow ? cfg.barHeight : 0))
         applyConfig()
     }
 
@@ -134,7 +144,10 @@ final class Controller {
             notify("Could not install the global key tap - is Accessibility (and Input Monitoring) allowed?")
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
-                                               object: nil, queue: .main) { [weak self] _ in self?.monitorsDirty = true }
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.monitorsDirty = true
+            self?.scheduleMirrorCheck()
+        }
         // A desktop switch (ours, a swipe, Mission Control): the outline belongs to the desktop just left, so it goes
         // at once instead of lingering until the next tick; the newly focused window flashes afterwards.
         // A starting app draws its first window long before the next look at it would find it.
@@ -505,7 +518,7 @@ final class Controller {
         defer { Spaces.endTick() }
         // The usable area also changes when the menu bar or Dock hide/show setting is switched, which
         // sends no notification, so compare on every tick (cheap) instead of waiting for an event.
-        let monitors = Screens.monitors(barHeight: config.bar ? config.barHeight : 0)
+        let monitors = Screens.monitors(barHeight: barShown ? config.barHeight : 0)
         if monitorsDirty || monitors != engine.monitors {
             engine.setMonitors(monitors)
             monitorsDirty = false
@@ -800,15 +813,36 @@ final class Controller {
     private func updateMenuBarStrip() {
         let color = config.menuBarBackground.flatMap { NSColor(hex: $0) }
         if let color { menuBarStrip.color = color }
-        menuBarStrip.update(enabled: color != nil && !config.bar)
+        menuBarStrip.update(enabled: color != nil && !barShown)
         statusBlock.color = color ?? .black
     }
 
     /// calmtile's status block over the menu bar's status items (`menuBarStatus`). Not over a fullscreen app's
     /// Space or Mission Control, where the menu bar is not shown in its place.
     private func updateStatusBlock() {
-        guard config.menuBarStatus, !config.bar, !overview, !Spaces.fullscreenSpaceActive() else { statusBlock.hide(); return }
+        guard config.menuBarStatus, !barShown, !overview, !Spaces.fullscreenSpaceActive() else { statusBlock.hide(); return }
         statusBlock.show(workspace: statusItem?.button?.title ?? "\u{25A6} \(engine.currentWorkspace)")
+    }
+
+    /// Plugging in a display sends several screen notifications within a second, and the mirror set is only
+    /// complete after the last: look once things are quiet. On a change the next tick lays out the tiles again with
+    /// or without the bar's room (`monitorsDirty`).
+    private func scheduleMirrorCheck() {
+        mirrorCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.mirrorCheck = nil
+            let now = Screens.mirrored()
+            guard now != self.mirrored else { return }
+            self.mirrored = now
+            Log.write("displays \(now ? "mirrored" : "no longer mirrored"): bar \(self.barShown ? "shown" : "hidden")")
+            self.monitorsDirty = true
+            self.updateBar()
+            self.updateMenuBarStrip()
+            self.requestTick()
+        }
+        mirrorCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
     /// The bar (`bar`): which workspaces exist, which one is shown, which have windows.
@@ -816,7 +850,7 @@ final class Controller {
     private func updateBar() {
         // In the fixed layer the bar would also cover an app in macOS's own fullscreen (a video), whose Space it is
         // not part of: it is taken away there.
-        guard config.bar, !Spaces.fullscreenSpaceActive(), let frame = Screens.barFrame(height: config.barHeight) else {
+        guard barShown, !Spaces.fullscreenSpaceActive(), let frame = Screens.barFrame(height: config.barHeight) else {
             bar.hide(); return
         }
         bar.show(at: frame)

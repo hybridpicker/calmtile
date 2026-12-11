@@ -176,6 +176,8 @@ struct Config {
     /// A fixed bar along the top of the main display (Omarchy's Waybar): workspaces, day and time, battery.
     /// The tiles start below it.
     var bar = false
+    /// The bar goes while the screen is mirrored (a projector showing the same picture); the tiles take its room.
+    var hideBarWhenMirrored = true
     var barBackground = "#000000"
     var barForeground = "#ffffff"
     var barHeight: CGFloat = 26
@@ -282,7 +284,7 @@ struct Config {
         let list: ((Any) -> Bool, String) = ({ $0 is [String] }, "a list of strings")
         var t = [String: ((Any) -> Bool, String)]()
         for k in ["gap", "outerGap", "mainWorkspaces", "desktops", "minTileWidth", "minTileHeight", "borderWidth", "borderRadius", "borderFlash", "barHeight", "cornerMasks"] { t[k] = number }
-        for k in ["useSpaces", "removeEmptyDesktops", "spotlightAppsOnly", "disableFourFingerGestures", "exitFullscreen", "backdrop", "bar", "menuBarStatus"] { t[k] = flag }
+        for k in ["useSpaces", "removeEmptyDesktops", "spotlightAppsOnly", "disableFourFingerGestures", "exitFullscreen", "backdrop", "bar", "hideBarWhenMirrored", "menuBarStatus"] { t[k] = flag }
         for k in ["borderColor", "backdropColor", "menuBarBackground", "barBackground", "barForeground", "theme", "scratchpadApp", "mouseModifier"] { t[k] = text }
         for k in ["floatApps", "tileFixedApps", "ignoreApps", "passthroughApps", "fullscreenApps"] { t[k] = list }
         t["floatTitles"] = ({ $0 is [String: [String]] }, "an object of lists of strings")
@@ -311,6 +313,7 @@ struct Config {
             if let v = obj["useSpaces"] as? Bool { cfg.useSpaces = v }
             if let v = obj["backdrop"] as? Bool { cfg.backdrop = v }
             if let v = obj["bar"] as? Bool { cfg.bar = v }
+            if let v = obj["hideBarWhenMirrored"] as? Bool { cfg.hideBarWhenMirrored = v }
             if let v = obj["menuBarStatus"] as? Bool { cfg.menuBarStatus = v }
             for (key, path) in [("barBackground", \Config.barBackground), ("barForeground", \Config.barForeground)] {
                 guard let v = obj[key] as? String else { continue }
@@ -387,7 +390,7 @@ struct Config {
         var obj: [String: Any] = [
             "mouseModifier": mouseModifier, "gap": Double(gap), "outerGap": Double(outerGap), "mainWorkspaces": mainWorkspaces, "useSpaces": useSpaces, "removeEmptyDesktops": removeEmptyDesktops, "desktops": desktops,
             "minTileWidth": Double(minTileWidth), "minTileHeight": Double(minTileHeight),
-            "borderWidth": Double(borderWidth), "borderRadius": Double(borderRadius), "borderFlash": borderFlash, "backdrop": backdrop, "cornerMasks": Double(cornerMasks), "bar": bar, "menuBarStatus": menuBarStatus, "barBackground": barBackground, "barForeground": barForeground, "barHeight": Double(barHeight), "theme": theme, "scratchpadApp": scratchpadApp,
+            "borderWidth": Double(borderWidth), "borderRadius": Double(borderRadius), "borderFlash": borderFlash, "backdrop": backdrop, "cornerMasks": Double(cornerMasks), "bar": bar, "hideBarWhenMirrored": hideBarWhenMirrored, "menuBarStatus": menuBarStatus, "barBackground": barBackground, "barForeground": barForeground, "barHeight": Double(barHeight), "theme": theme, "scratchpadApp": scratchpadApp,
             "spotlightAppsOnly": spotlightAppsOnly, "disableFourFingerGestures": disableFourFingerGestures, "exitFullscreen": exitFullscreen, "fullscreenApps": fullscreenApps, "floatApps": floatApps, "tileFixedApps": tileFixedApps, "floatTitles": floatTitles, "ignoreApps": ignoreApps, "passthroughApps": passthroughApps, "bindings": bindings,
         ]
         if let c = borderColor { obj["borderColor"] = c }
