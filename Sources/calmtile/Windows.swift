@@ -593,6 +593,17 @@ enum Windows {
         NSRunningApplication(processIdentifier: w.pid)?.activate(options: [])
     }
 
+    /// The frontmost app's focused window when it is in macOS's own full screen: what a full-screen app's Space
+    /// shows. Its element still answers from another Space, where the window list no longer names it.
+    static func focusedFullscreenWindow() -> AXWin? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        let ax = AXUIElementCreateApplication(app.processIdentifier)
+        guard let w: AXUIElement = attr(ax, kAXFocusedWindowAttribute), let fs: Bool = attr(w, "AXFullScreen"), fs else { return nil }
+        var wid = CGWindowID(0)
+        guard call(w, { _AXUIElementGetWindow(w, &wid) }) == .success, wid != 0 else { return nil }
+        return AXWin(id: wid, element: w, pid: app.processIdentifier, bundleID: app.bundleIdentifier ?? "?", resizable: false)
+    }
+
     static func close(_ w: AXWin) {
         guard let btn: AXUIElement = attr(w.element, kAXCloseButtonAttribute) else { return }
         _ = call(btn) { AXUIElementPerformAction(btn, kAXPressAction as CFString) }

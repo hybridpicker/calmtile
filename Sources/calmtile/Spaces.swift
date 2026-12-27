@@ -177,6 +177,15 @@ enum Spaces {
         return !l.spaces.contains(s.active)
     }
 
+    /// Where the user is, for `FullscreenSpaces`: the active Space when it is a full-screen app's, the number of
+    /// the active desktop otherwise, and every full-screen Space that exists on any display.
+    static func fullscreenState() -> (active: UInt64?, desktop: Int?, all: Set<UInt64>) {
+        let s = snapshot()
+        let all = Set(s.all.flatMap { $0.bar }).subtracting(s.all.flatMap { $0.spaces })
+        guard let l = s.current else { return (nil, nil, all) }
+        return (all.contains(s.active) ? s.active : nil, number(of: s.active, in: l), all)
+    }
+
     /// Desktops the window server currently shows ("current" set). After a switch it must hold exactly one per
     /// display; two mean the desktop just left is still being drawn.
     static func shownSpaces() -> [UInt64] {
@@ -245,6 +254,44 @@ enum Spaces {
         CGSManagedDisplaySetCurrentSpace(cid, l.display as CFString, id)
         return true
     }
+
+    /// The window is on this Space and on no other (a window shown on every desktop is on many).
+    static func isWindow(_ id: WindowID, onlyOn space: UInt64) -> Bool {
+        Profile.ws()
+        let on = (CGSCopySpacesForWindows(cid, 7, [NSNumber(value: id)] as CFArray) as? [NSNumber])?.map { $0.uint64Value }
+        return on == [space]
+    }
+
+    /// Go to a full-screen app's Space the way the Dock does, for when its window cannot be focused instead (one
+    /// slide, see `Controller.goTo`): this one slides over every Space on the way. "Switch to Desktop N" only counts the desktops, so
+    /// this takes the Dock's "Move left a space" / "Move right a space" shortcuts (Control+arrow), once for every
+    /// Space on the way in the Dock's order, enabled in the window server for just that long like the desktop
+    /// shortcut. Returns the number of Spaces to cross (0: already there), nil when the Space is not on this
+    /// display.
+    static func switchTo(space id: UInt64) -> Int? {
+        guard let l = layout(), let to = l.bar.firstIndex(of: id),
+              let from = l.bar.firstIndex(of: CGSGetActiveSpace(cid)) else { return nil }
+        let steps = abs(to - from)
+        guard steps > 0 else { return 0 }
+        // Symbolic hot keys 79 and 81; the arrow keys (123, 124) always carry the Fn flag, and the shortcuts are
+        // stored with it.
+        let hotKey: Int32 = to > from ? 81 : 79
+        let key: CGKeyCode = to > from ? 124 : 123
+        let was = CGSIsSymbolicHotKeyEnabled(hotKey)
+        if !was, CGSSetSymbolicHotKeyEnabled(hotKey, true) != 0 { Log.write("could not enable the space shortcut \(hotKey)") }
+        for i in 0..<steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * spaceStepInterval) {
+                postKey(key, flags: [.maskControl, .maskSecondaryFn])
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(steps - 1) * spaceStepInterval + keyPressDuration + 0.4) {
+            if !was, CGSSetSymbolicHotKeyEnabled(hotKey, false) != 0 { Log.write("could not disable the space shortcut \(hotKey) again") }
+        }
+        return steps
+    }
+
+    /// Between two presses of the arrow shortcut: the release of the one before (`postKey`) has gone out.
+    static let spaceStepInterval: TimeInterval = 0.2
 
     /// Workspace number a window lives on, straight from the window server (nil: not on any desktop, such as a
     /// window its app has ordered out, a full-screen Space, or another display). A window shown on every desktop

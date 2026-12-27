@@ -1,47 +1,6 @@
 import AppKit
 import IOKit.ps
 
-/// A layer of the window server's own that no desktop switch moves, as SketchyBar and JankyBorders use: a window
-/// on every desktop (`canJoinAllSpaces`) slides out with the desktop being left and a copy slides in with the next
-/// one, even when stationary (measured on macOS 26: x from 0 to -1504 in 0.4 s, the strip black meanwhile). A window
-/// moved into this layer stays where it is. Private SkyLight calls, looked up at run time: without them the bar
-/// keeps the old behaviour.
-private enum FixedLayer {
-    private typealias MainConnection = @convention(c) () -> Int32
-    private typealias SpaceCreate = @convention(c) (Int32, Int32, Int32) -> UInt64
-    private typealias SetLevel = @convention(c) (Int32, UInt64, Int32) -> Int32
-    private typealias ShowSpaces = @convention(c) (Int32, CFArray) -> Int32
-    private typealias AddWindows = @convention(c) (Int32, UInt64, CFArray, Int32) -> Int32
-
-    private static let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
-    private static func symbol<T>(_ name: String, as: T.Type) -> T? {
-        guard let lib = skyLight, let p = dlsym(lib, name) else { return nil }
-        return unsafeBitCast(p, to: T.self)
-    }
-    private static let addWindows = symbol("SLSSpaceAddWindowsAndRemoveFromSpaces", as: AddWindows.self)
-
-    /// The layer, created once; nil when a call is missing.
-    private static let space: (cid: Int32, sid: UInt64)? = {
-        guard let main = symbol("SLSMainConnectionID", as: MainConnection.self),
-              let create = symbol("SLSSpaceCreate", as: SpaceCreate.self),
-              let level = symbol("SLSSpaceSetAbsoluteLevel", as: SetLevel.self),
-              let show = symbol("SLSShowSpaces", as: ShowSpaces.self), addWindows != nil else { return nil }
-        let cid = main()
-        let sid = create(cid, 1, 0)
-        guard sid != 0 else { return nil }
-        _ = level(cid, sid, 0)
-        _ = show(cid, [NSNumber(value: sid)] as CFArray)
-        return (cid, sid)
-    }()
-
-    /// Moves the window into the layer; false when that is not possible here.
-    @discardableResult
-    static func hold(_ window: NSWindow) -> Bool {
-        guard let s = space, let add = addWindows, window.windowNumber > 0 else { return false }
-        return add(s.cid, s.sid, [NSNumber(value: window.windowNumber)] as CFArray, 0x7) == 0
-    }
-}
-
 /// A fixed bar along the top of the main display (Omarchy's Waybar): the workspaces on the left, day and time in the
 /// middle, the battery on the right. The tiles start below it (`Screens.monitors(barHeight:)`). It is on every
 /// desktop but not over native fullscreen apps, and goes away while Mission Control is open. A click on a workspace number goes
@@ -58,10 +17,7 @@ final class TopBar {
     private var clockTimer: Timer?
     /// Where `show` last put the bar; nil while the bar is off.
     private var wanted: NSRect?
-    /// Mission Control or App Exposé is open (from the Dock's notifications), and since when.
-    private var overviewSince: Date?
-    private var dockObserver: AXObserver?
-    private var dockPid: pid_t = 0
+    private let overview = OverviewWatch()
     var onWorkspace: ((Int) -> Void)? {
         get { view.onWorkspace }
         set { view.onWorkspace = newValue }
@@ -85,6 +41,16 @@ final class TopBar {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         view = BarView()
         panel.contentView = view
+        overview.onChange = { [weak self] open in self?.overviewChanged(open) }
+    }
+
+    private func overviewChanged(_ open: Bool) {
+        if open {
+            if panel.isVisible { panel.orderOut(nil) }
+        } else if let r = wanted {
+            if panel.frame != r { panel.setFrame(r, display: true) }
+            order()
+        }
     }
 
     func configure(background: NSColor, foreground: NSColor, height: CGFloat) {
@@ -100,10 +66,8 @@ final class TopBar {
         guard let mainHeight = NSScreen.screens.first?.frame.height else { return }
         let r = NSRect(x: frame.minX, y: mainHeight - frame.maxY, width: frame.width, height: frame.height)
         wanted = r
-        watchDock()
-        // A missed exit notification (the Dock restarted meanwhile) must not keep the bar away for good.
-        if let since = overviewSince, Date().timeIntervalSince(since) > 1.5, !Windows.overviewOpen() { overviewSince = nil }
-        if overviewSince != nil { if panel.isVisible { panel.orderOut(nil) }; return }
+        overview.start()
+        if overview.isOpen() { if panel.isVisible { panel.orderOut(nil) }; return }
         if panel.frame != r { panel.setFrame(r, display: true) }
         if !panel.isVisible { order() }
         if clockTimer == nil {
@@ -133,49 +97,6 @@ final class TopBar {
 
     func update(_ state: State) {
         if view.state != state { view.state = state; view.needsDisplay = true }
-    }
-
-    /// The Dock announces Mission Control, App Exposé and Show Desktop through Accessibility notifications on its
-    /// application element (the names yabai listens to as well). Registered again when the Dock has restarted.
-    private func watchDock() {
-        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return }
-        let pid = dock.processIdentifier
-        if pid == dockPid, dockObserver != nil { return }
-        if let old = dockObserver {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(old), .defaultMode)
-            dockObserver = nil
-        }
-        dockPid = pid
-        overviewSince = nil
-        var created: AXObserver?
-        let callback: AXObserverCallback = { _, _, name, refcon in
-            guard let refcon = refcon else { return }
-            Unmanaged<TopBar>.fromOpaque(refcon).takeUnretainedValue().dockSaid(name as String)
-        }
-        guard AXObserverCreate(pid, callback, &created) == .success, let observer = created else { return }
-        let app = AXUIElementCreateApplication(pid)
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        for name in TopBar.openNotifications + [TopBar.exitNotification] {
-            AXObserverAddNotification(observer, app, name as CFString, me)
-        }
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
-        dockObserver = observer
-    }
-
-    private static let openNotifications = ["AXExposeShowAllWindows", "AXExposeShowFrontWindows", "AXExposeShowDesktop"]
-    private static let exitNotification = "AXExposeExit"
-
-    private func dockSaid(_ name: String) {
-        if TopBar.openNotifications.contains(name) {
-            overviewSince = Date()
-            if panel.isVisible { panel.orderOut(nil) }
-        } else if name == TopBar.exitNotification {
-            overviewSince = nil
-            if let r = wanted {
-                if panel.frame != r { panel.setFrame(r, display: true) }
-                order()
-            }
-        }
     }
 
     private func refreshClock() {

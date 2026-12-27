@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- New `"systemStatus": ["cpu", "memory", "disk"]` (default: empty): the status block also shows how busy the Mac is,
+  with processor load, memory used and free disk space, orange or red when one of them runs short. calmtile's menu
+  then has a "This Mac" section with the details (load, memory pressure, swap, temperature), and a click on the
+  figures opens the same.
+- The `menuBarStatus` block is on every desktop: it could end up on a single one and stay behind on a switch.
+  It now sits in the same fixed layer as the bar, and a click on the workspace opens calmtile's menu.
+- Desktops mode: a workspace left while it showed an app in macOS's own full screen (a video in a browser) comes
+  back to that full-screen Space with its key, instead of the desktop beneath where the window no longer is. The
+  workspace's own key goes back and forth between the two.
+- New `"hideMenuBarInFullscreen"` (default `true`): macOS's "show menu bar in full screen" is off while calmtile
+  runs and put back on quit, so a video in full screen has no black menu bar at the top. Before, this was only
+  done while mirrored.
 - New `"hideMenuBarWhenMirrored"` (default `true`): macOS's menu bar is set to hide while the screen is mirrored,
   also over apps in full screen, and put back afterwards, so nothing but the windows shows on a projector.
 - New `"hideBarWhenMirrored"` (default `true`): the bar, the `menuBarBackground` strip and the `menuBarStatus`

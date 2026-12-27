@@ -27,7 +27,11 @@ your attention on the work in them.
   behind it. macOS native fullscreen (the green button) moves a window to its own Space: calmtile
   takes the window out of it again and tiles it (`exitFullscreen`, section 8), except for the apps in
   `fullscreenApps`. Browsers and video players are on that list, because a video's fullscreen is native
-  fullscreen too; their green button therefore also keeps its own Space.
+  fullscreen too; their green button therefore also keeps its own Space. With real desktops that Space
+  belongs to the workspace it was entered from: leave it with another workspace's key and the workspace's
+  own key brings you back to it; pressed there, the key shows the desktop beneath, and once more the
+  full-screen app again. macOS's "show menu bar in full screen" is off meanwhile (`hideMenuBarInFullscreen`,
+  section 8), so nothing but the app shows.
 
 ## 2. Install and permissions
 
@@ -267,12 +271,14 @@ reload, in an alert and in the log (`config: …`); `--print-config` writes the 
 | `bar` | false | a fixed bar along the top of the main display, as in Omarchy: workspaces on the left (current one bold and underlined, ones with windows bright, empty ones dim; a click goes there), day and time in the middle, battery on the right. The tiles start below it. Not over native fullscreen apps, hidden in Mission Control. With the menu bar set to hide, the bar covers the menu bar macOS slides in at the top edge, so the Apple menu and the status items (calmtile's too) are no longer reachable there: use the launcher (`⌘Space`) for calmtile's actions, "Quit calmtile" among them |
 | `hideBarWhenMirrored` | true | while a display is mirrored (a projector showing the same picture) the bar, the `menuBarBackground` strip and the `menuBarStatus` block go away and the tiles take the bar's room; they come back when mirroring stops. `false` keeps the bar while mirrored |
 | `hideMenuBarWhenMirrored` | true | while a display is mirrored, macOS's own menu bar is set to hide (System Settings: "Automatically hide and show the menu bar": Always, and "Show menu bar in full screen" off, which otherwise keeps a black menu bar over an app in full screen), so the tiles and full-screen apps reach the top edge; the setting is put back when mirroring stops or calmtile quits. Your original value is kept in `~/.config/calmtile/menubar-backup.plist` meanwhile and restored at the next start after a crash. Settings that are already so are left alone |
+| `hideMenuBarInFullscreen` | true | macOS's "Show menu bar in full screen" is off while calmtile runs, so an app in macOS's own full screen (a video in a browser) has no black menu bar at the top; the pointer at the top edge still slides it in. Put back on quit; your original value is kept in the same `menubar-backup.plist`. `false` leaves the setting to you (and to `hideMenuBarWhenMirrored` while mirrored) |
 | `barBackground`, `barForeground` | `"#000000"`, `"#ffffff"` | the bar's colours (Omarchy's black with white text, whatever the theme) |
 | `barHeight` | 26 | the bar's height in points (16–60); the text scales with it |
 | `backdropColor` | `menuBarBackground`, else theme background | `"#rrggbb"` for the backdrop (unset, it matches the menu bar strip); the colour of your windows' title bars (e.g. `"#ffffff"`) makes the rounded corners hard to see |
 | `cornerMasks` | 0 | radius in points (up to 40) of small corners in the backdrop's colour laid over each tile's corners, with `backdrop` on; 0 = off. For apps that paint their own corner instead of leaving it see-through (GTK 4 apps show a light patch there). A corner another window lies over is left alone; hidden while a window is dragged, over a fullscreen window, while paused and in Mission Control. A radius larger than an app's own corner cuts a sliver off it, so start small (about 10) |
 | `menuBarBackground` | off | `"#rrggbb"`: a solid colour behind the menu bar of the main display. Since macOS 26 the menu bar has no background and the wallpaper shows through it; with `"#000000"` it sits on calm black. Only while the menu bar is shown and `bar` is off (the bar covers that strip itself) |
-| `menuBarStatus` | false | calmtile draws its own status block over the right end of the menu bar: workspace (`▦ 1`), battery, date and time, evenly spaced, on the `menuBarBackground` colour (black without one). It covers every status item, the Control Center icon among them, which macOS 26 does not let you remove. Click-through: a click reaches the status item underneath, so where calmtile's `▦` sits roughly its menu opens; the others are hidden. Not with `bar` on, over a fullscreen app or in Mission Control |
+| `menuBarStatus` | false | calmtile draws its own status block over the right end of the menu bar: workspace (`▦ 1`), battery, date and time, evenly spaced, on the `menuBarBackground` colour (black without one). It covers every status item, the Control Center icon among them, which macOS 26 does not let you remove. On every desktop. A click on the workspace opens calmtile's menu; on battery, date and time it goes through to the status item underneath. Not with `bar` on, over a fullscreen app or in Mission Control |
+| `systemStatus` | `[]` | how busy the Mac is, any of `"cpu"`, `"memory"`, `"disk"`: drawn at the left end of the `menuBarStatus` block, read every 5 seconds (disk space every minute). `cpu` is the share of all cores in use, orange from 90 %; `memory` is Activity Monitor's "Memory Used" as a share of the installed memory, orange or red by macOS's memory pressure and not by the share, which is high on any Mac in use; `disk` is the free space as Finder counts it, orange below 10 % and red below 5 %. A click on the figures opens "This Mac", which is also a section of calmtile's menu: load, memory pressure, swap, disk, temperature and a way to Activity Monitor. The menu section works without `menuBarStatus`, the figures in the menu bar do not |
 | `mouseModifier` | `"cmd-alt"` | modifier for mouse move and resize, `""` = off |
 | `scratchpadApp` | `"Terminal"` | app opened by `⌃⌥Q` on an empty scratchpad |
 | `exitFullscreen` | true | a window that enters macOS's own fullscreen (the green button) leaves it again and is tiled |
@@ -382,8 +388,8 @@ known state. A key that could not be handled for more than a second is dropped i
    `displays mirrored` and `menu bar: hidden while mirrored`.
 2. Full screen as you like: `⌥F` keeps the window on its workspace, so `⌘1…9` and back work, but the app's
    own toolbar stays (Chrome's tabs). macOS's full screen (`⌃⌘F`, a YouTube video) shows only the page, in a
-   Space of its own: `⌘1…9` leaves it, `⌘Tab` to the app goes back. Four-finger swipes are off while
-   calmtile runs.
+   Space of its own: `⌘1…9` leaves it, and the key of the workspace it was entered from goes back (with
+   real desktops; otherwise `⌘Tab` to the app). Four-finger swipes are off while calmtile runs.
 3. Unplug the projector or stop mirroring: everything comes back by itself (`displays no longer mirrored`,
    `menu bar: restored`).
 
@@ -409,7 +415,7 @@ line every 20 ticks (see docs/development.md).
 
 - **Pause:** `⌃⌥P` or the menu item. Windows stay where they are; nothing is intercepted except `⌃⌥P`.
 - **Quit:** the menu item **Quit calmtile** (`⌘Q` in the menu), or the action of that name in the launcher. The Spotlight setting, the
-  four-finger gestures and the menu bar settings changed while mirrored are restored. Parked windows stay parked at the corner until you move them; the easiest way is to start
+  four-finger gestures and the menu bar settings (`hideMenuBarInFullscreen`, `hideMenuBarWhenMirrored`) are restored. Parked windows stay parked at the corner until you move them; the easiest way is to start
   calmtile again and press `⌘1…9`, or to drag them back.
 - **Login item:** the menu item **Start at login** (`calmtile --uninstall-login`).
 - **Settings and state:** `~/.config/calmtile/` (config, theme, desktop numbers, launcher usage, Spotlight,

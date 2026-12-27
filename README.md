@@ -118,7 +118,8 @@ accept a one-person project.
   narrower than one character cell stays.
 - Resizing a tiled window by its edge snaps back; use the mouse modifier and right drag.
 - macOS native fullscreen is switched off for managed windows (`exitFullscreen`): the window leaves it again
-  at once. Apps in `fullscreenApps` (Claude Desktop) keep it. The window buttons themselves cannot be hidden.
+  at once. Apps in `fullscreenApps` (Claude Desktop, browsers, video players) keep it; with real desktops the
+  key of the workspace they were on leads back to them. The window buttons themselves cannot be hidden.
 - Real desktops: macOS has no call to move a window to another desktop, so `⌘⌥N` drags it with the system
   shortcut (checked through the action, not yet with the key combination). Creating and removing a desktop goes through Mission Control, which shows for about a second.
   Desktop numbers stay with their desktop and may differ from the order in Mission Control, and the switch
@@ -142,9 +143,10 @@ every window. What calmtile does with them, so that you can check it in the code
   and `/usr/bin/killall` (to restart Spotlight when you switch on `spotlightAppsOnly`).
 - **Files it writes:** the log, `~/.config/calmtile/desktops.json` (desktop numbers),
   `launcher-usage.json` (how often you start each app, by name), the LaunchAgent if you enable start at
-  login, and the Spotlight preference if you enable `spotlightAppsOnly` (restored on quit). While the screen
-  is mirrored it sets macOS's two menu bar hiding preferences (`hideMenuBarWhenMirrored`), keeping the
-  originals in `~/.config/calmtile/menubar-backup.plist` until they are restored.
+  login, and the Spotlight preference if you enable `spotlightAppsOnly` (restored on quit). While it runs
+  it turns off macOS's "show menu bar in full screen" (`hideMenuBarInFullscreen`), and while the screen is
+  mirrored it also sets the menu bar to hide (`hideMenuBarWhenMirrored`), keeping the originals in
+  `~/.config/calmtile/menubar-backup.plist` until they are restored on quit.
 
 ## Documentation
 

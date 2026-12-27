@@ -774,6 +774,94 @@ do {
     check(!BarVisibility.hidesMenuBar(enabled: false, mirrored: true), "unless hideMenuBarWhenMirrored is false")
 }
 
+// The menu bar preferences: what is written and what the backup holds, step by step.
+do {
+    let hide = MenuBarSettings.hideKey, full = MenuBarSettings.fullscreenKey
+    typealias Saved = [String: Bool?]
+    let fullOnly = MenuBarSettings.wanted(hideBar: false, hideInFullscreen: true)
+    let both = MenuBarSettings.wanted(hideBar: true, hideInFullscreen: true)
+    check(fullOnly == [full: false], "hideMenuBarInFullscreen wants only the full-screen menu bar off")
+    check(MenuBarSettings.wanted(hideBar: true, hideInFullscreen: false) == [hide: true, full: false], "mirrored wants both")
+    check(MenuBarSettings.wanted(hideBar: false, hideInFullscreen: false).isEmpty, "nothing wanted, nothing set")
+
+    // The owner's Mac: menu bar always shown, also in full screen.
+    let own = [hide: false, full: true]
+    let s1 = MenuBarSettings.step(wanted: fullOnly, current: own, saved: [:])
+    check(s1.write == [full: false] && s1.saved == [full: true], "start: the full-screen menu bar goes, its value is saved")
+    let s2 = MenuBarSettings.step(wanted: fullOnly, current: [hide: false, full: false], saved: s1.saved)
+    check(s2.write.isEmpty && s2.saved == s1.saved, "a second look changes nothing")
+    let s3 = MenuBarSettings.step(wanted: both, current: [hide: false, full: false], saved: s1.saved)
+    check(s3.write == [hide: true] && s3.saved == [hide: false, full: true], "mirrored: the menu bar hides too")
+    let s4 = MenuBarSettings.step(wanted: fullOnly, current: [hide: true, full: false], saved: s3.saved)
+    check(s4.write == [hide: false] && s4.saved == [full: true], "unplugged: only the menu bar comes back")
+    let s5 = MenuBarSettings.step(wanted: [:], current: [hide: false, full: false], saved: s4.saved)
+    check(s5.write == [full: true] && s5.saved.isEmpty, "quit: the full-screen menu bar is the user's again")
+
+    let s6 = MenuBarSettings.step(wanted: both, current: [hide: true, full: false], saved: [:])
+    check(s6.write.isEmpty && s6.saved.isEmpty, "settings that are already so are left alone")
+    let unset = MenuBarSettings.step(wanted: fullOnly, current: [:], saved: [:])
+    check(unset.write == [full: false] && unset.saved == ([full: nil] as Saved), "a key that was not set is remembered as such")
+    let back = MenuBarSettings.step(wanted: [:], current: [full: false], saved: unset.saved)
+    check(back.write == ([full: nil] as Saved) && back.saved.isEmpty, "and removed again on restore")
+    // A backup of the version before (both keys, written while mirrored) after a crash, started without mirroring.
+    let old = MenuBarSettings.step(wanted: fullOnly, current: [hide: true, full: false], saved: [hide: false, full: true])
+    check(old.write == [hide: false] && old.saved == [full: true], "an older backup is restored key by key")
+}
+
+// Full-screen app Spaces belong to the workspace they were entered from.
+do {
+    var fs = FullscreenSpaces()
+    let video: UInt64 = 77, slides: UInt64 = 88
+    check(fs.target(workspace: 2, fullscreen: nil, desktop: 1) == nil, "no full-screen Space: the key leads to the desktop")
+    // A video goes to full screen on workspace 2.
+    check(fs.observe(fullscreen: video, desktop: nil, workspace: 2, living: [video]) == 2, "a new full-screen Space belongs to the workspace it was entered from")
+    check(fs.observe(fullscreen: video, desktop: nil, workspace: 2, living: [video]) == nil, "and is new only once")
+    // On to workspace 1 and back: the video again, not the desktop it left.
+    check(fs.target(workspace: 1, fullscreen: video, desktop: nil) == nil, "another workspace's key leaves the full-screen Space")
+    fs.showsDesktop(1)
+    fs.observe(fullscreen: nil, desktop: 1, workspace: 1, living: [video])
+    check(fs.target(workspace: 2, fullscreen: nil, desktop: 1) == video, "the workspace comes back to its full-screen Space")
+    fs.observe(fullscreen: video, desktop: nil, workspace: 2, living: [video])
+    // Its own key on the full-screen Space: the desktop beneath, and from elsewhere the desktop from then on.
+    check(fs.target(workspace: 2, fullscreen: video, desktop: nil) == nil, "its own key there leads to the desktop")
+    fs.showsDesktop(2)
+    check(fs.target(workspace: 2, fullscreen: nil, desktop: 1) == nil, "which is what the workspace shows from then on")
+    check(fs.target(workspace: 2, fullscreen: nil, desktop: 2) == video, "its own key on the desktop leads back to the full-screen Space")
+    // Reached by app switching: the workspace shows it again; settled on the desktop: the desktop again.
+    fs.observe(fullscreen: video, desktop: nil, workspace: 1, living: [video])
+    check(fs.target(workspace: 2, fullscreen: nil, desktop: 3) == video, "seen again, it is what the workspace shows")
+    check(fs.target(workspace: 1, fullscreen: video, desktop: nil) == nil, "and it keeps its first workspace")
+    fs.observe(fullscreen: nil, desktop: 2, workspace: 2, living: [video])
+    check(fs.target(workspace: 2, fullscreen: nil, desktop: 3) == nil, "seen on its desktop, the workspace shows the desktop")
+    // A second one on the same workspace: the one shown last counts.
+    fs.observe(fullscreen: slides, desktop: nil, workspace: 2, living: [video, slides])
+    check(fs.target(workspace: 2, fullscreen: nil, desktop: 1) == slides, "of two, the one shown last")
+    // The video ends: its Space is gone.
+    fs.observe(fullscreen: nil, desktop: 1, workspace: 1, living: [video])
+    check(fs.target(workspace: 2, fullscreen: nil, desktop: 1) == nil, "a full-screen Space that is gone is forgotten")
+    check(fs.target(workspace: 2, fullscreen: nil, desktop: 2) == video, "the workspace's other one is still a key press away")
+    fs.observe(fullscreen: nil, desktop: 1, workspace: 1, living: [])
+    check(fs.target(workspace: 2, fullscreen: nil, desktop: 2) == nil, "with none left the key is the desktop's alone")
+}
+
+// How busy the Mac is (`systemStatus`).
+do {
+    typealias Ticks = SystemLoad.Ticks
+    let a = Ticks(user: 100, system: 50, idle: 850, nice: 0)
+    check(SystemLoad.cpuUsage(from: a, to: Ticks(user: 120, system: 60, idle: 920, nice: 0)) == 0.3, "30 of 100 ticks busy")
+    check(SystemLoad.cpuUsage(from: a, to: a) == nil, "no time passed: no figure instead of a division by zero")
+    let late = Ticks(user: UInt32.max - 9, system: 0, idle: UInt32.max - 9, nice: 0)
+    check(SystemLoad.cpuUsage(from: late, to: Ticks(user: 10, system: 0, idle: 10, nice: 0)) == 0.5, "counters that wrapped around")
+    check(SystemLoad.memoryUsed(internalPages: 100, purgeablePages: 20, wiredPages: 10, compressorPages: 5, pageSize: 16384) == 95 * 16384,
+          "memory used is apps, wired and compressed, without purgeable")
+    check(SystemLoad.memoryUsed(internalPages: 1, purgeablePages: 2, wiredPages: 3, compressorPages: 0, pageSize: 1) == 3,
+          "more purgeable than internal pages does not underflow")
+    check(SystemLoad.cpuLevel(0.89) == .normal && SystemLoad.cpuLevel(0.9) == .warning, "the processor warns from 90 %")
+    check([1, 2, 4].map { SystemLoad.memoryLevel(pressure: $0) } == [.normal, .warning, .critical], "memory follows the kernel's pressure")
+    check(SystemLoad.diskLevel(free: 10, total: 100) == .normal && SystemLoad.diskLevel(free: 9, total: 100) == .warning
+          && SystemLoad.diskLevel(free: 4, total: 100) == .critical && SystemLoad.diskLevel(free: 0, total: 0) == .normal, "disk space warns below 10 % and 5 %")
+}
+
 if failures == 0 {
     print("OK - \(checks) checks passed")
 } else {

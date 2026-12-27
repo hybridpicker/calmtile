@@ -15,6 +15,7 @@ final class Controller {
     private let bar = TopBar()
     private let menuBarStrip = MenuBarStrip()
     private let statusBlock = StatusBlock()
+    private let systemStats = SystemStats()
     private let launcher = Launcher()
     private var theme = Theme.all[0]
     private var known = [WindowID: AXWin]()
@@ -44,6 +45,13 @@ final class Controller {
     private var borderTimer: Timer?
     /// When the current desktop last changed (desktops mode): the Accessibility window list lags behind for a moment.
     private var switchedAt = Date.distantPast
+    /// Which workspace each full-screen app Space belongs to, and which workspaces last showed theirs (desktops mode).
+    private var fullscreenSpaces = FullscreenSpaces()
+    /// The window in full screen on each of those Spaces, noted while the user is there. Focusing it is the way
+    /// back in one slide, as `⌘Tab` does it; the Dock's arrow shortcut slides over every Space in between.
+    private var fullscreenWindows = [UInt64: AXWin]()
+    /// Counts the workspace keys: a check that was waiting for an earlier switch to arrive gives up.
+    private var switchSerial = 0
     /// Desktop a window was last reported on by the window server; a window is re-homed only when two ticks agree
     /// and no desktop transition is being drawn, since the report wobbles while the Dock animates a switch.
     private var reportedDesktop = [WindowID: Int]()
@@ -166,6 +174,7 @@ final class Controller {
                                                           object: nil, queue: .main) { [weak self] _ in
             self?.hideBorder()
             self?.updateBar()   // a full-screen app's Space: the bar goes at once
+            self?.updateStatusBlock()
             self?.listAllUntil = Date().addingTimeInterval(1.5)
             self?.requestTick()
         }
@@ -222,6 +231,10 @@ final class Controller {
         border.width = config.borderWidth
         border.inside = config.gap < config.borderWidth
         border.radius = config.borderRadius
+        statusBlock.systemItems = config.systemStatus
+        statusBlock.onClick = { [weak self] part, corner in self?.openStatusMenu(part, at: corner) }
+        systemStats.onChange = { [weak self] in self?.statusBlock.system = $0 }
+        systemStats.setRunning(!config.systemStatus.isEmpty)
         applyTheme()
     }
 
@@ -546,6 +559,7 @@ final class Controller {
         timed("observing apps", limit: 1.0) { Profile.phase("observe") { observeApps() } }
         // The Dock animates a switch calmtile asked for; the window server reports the new desktop only when it is
         // done, so a switch of our own is not second-guessed for a moment.
+        observeFullscreenSpaces()
         if config.useSpaces, Date().timeIntervalSince(switchedAt) > 0.8, let n = Spaces.activeNumber(), n != engine.currentWorkspace {
             let left = engine.currentWorkspace
             engine.switchWorkspace(n)   // the user switched desktops by gesture or Mission Control
@@ -853,12 +867,10 @@ final class Controller {
     }
 
     /// `hideMenuBarWhenMirrored`: macOS's menu bar hides while mirrored; the next tick sees the larger usable area.
+    /// `hideMenuBarInFullscreen`: the menu bar over apps in full screen is off as long as calmtile runs.
     private func updateMenuBarHiding() {
-        if BarVisibility.hidesMenuBar(enabled: config.hideMenuBarWhenMirrored, mirrored: mirrored) {
-            MenuBarHiding.hide()
-        } else {
-            MenuBarHiding.restore()
-        }
+        MenuBarHiding.apply(hideBar: BarVisibility.hidesMenuBar(enabled: config.hideMenuBarWhenMirrored, mirrored: mirrored),
+                            hideInFullscreen: config.hideMenuBarInFullscreen)
     }
 
     /// The bar (`bar`): which workspaces exist, which one is shown, which have windows.
@@ -1377,6 +1389,25 @@ final class Controller {
         if removingDesktop { pendingWorkspace = n; return }   // runs when the removal is done
         hideBorder()   // the outline marks a window of the workspace being left
         if config.useSpaces {
+            // The workspace was left while it showed an app in macOS's full screen (or the key is pressed on its own
+            // desktop): back to that Space. Pressed there, the key leads to the desktop itself.
+            let now = Spaces.fullscreenState()
+            switchSerial += 1
+            if let space = fullscreenSpaces.target(workspace: n, fullscreen: now.active, desktop: now.desktop) {
+                if let w = fullscreenWindows[space] {
+                    // Activating a window on another Space makes macOS go there in one slide.
+                    Log.write("workspace \(n): to its full-screen Space, by its window (\(w.bundleID))")
+                    Windows.focus(w)
+                    fullscreenSpaceSwitched(to: n, space: space, steps: 1, byWindow: true)
+                    return
+                }
+                if let steps = Spaces.switchTo(space: space) {
+                    Log.write("workspace \(n): to its full-screen Space, \(steps) to cross")
+                    fullscreenSpaceSwitched(to: n, space: space, steps: steps, byWindow: false)
+                    return
+                }
+            }
+            fullscreenSpaces.showsDesktop(n)
             if Spaces.switchTo(n) { desktopSwitched(to: n, after: 0.05); return }
             guard !creatingDesktop else { return }
             creatingDesktop = true
@@ -1399,6 +1430,62 @@ final class Controller {
         focusEngineChoice()
         updateBorder()
         updateBar()
+    }
+
+    /// Like `desktopSwitched`, for a full-screen app's Space: nothing is placed or focused there (focusing a window
+    /// of the workspace's desktop would switch to that desktop), the Dock activates the app in full screen itself.
+    private func fullscreenSpaceSwitched(to n: Int, space: UInt64, steps: Int, byWindow: Bool) {
+        let left = engine.currentWorkspace
+        engine.switchWorkspace(n)
+        backdrop.hide()
+        cornerMasks.hide()
+        if left != n { removeIfEmpty(left) }
+        // The desktops crossed on the way are not where the user is: nothing looks at them until the last step.
+        switchedAt = Date().addingTimeInterval(Double(max(0, steps - 1)) * Spaces.spaceStepInterval)
+        listAllUntil = switchedAt.addingTimeInterval(1.5)
+        applied = [:]
+        updateBar()
+        checkFullscreenArrival(n, space: space, byWindow: byWindow, serial: switchSerial,
+                               after: Double(steps) * Spaces.spaceStepInterval + 1.0, tries: 3)
+    }
+
+    /// Did the switch arrive? If focusing the window led nowhere (the app did not answer, the window is another
+    /// one by now), the Dock's arrow shortcut is pressed instead. If that fails too, the key leads to the desktop
+    /// again so the workspace stays reachable; the tick puts the engine back on the desktop that is shown.
+    private func checkFullscreenArrival(_ n: Int, space: UInt64, byWindow: Bool, serial: Int, after delay: TimeInterval, tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self = self, self.switchSerial == serial, Spaces.fullscreenState().active != space else { return }
+            if tries > 0, Spaces.shownSpaces().count > 1 {   // the slide is still being drawn
+                self.checkFullscreenArrival(n, space: space, byWindow: byWindow, serial: serial, after: 0.4, tries: tries - 1)
+                return
+            }
+            if byWindow {
+                self.fullscreenWindows[space] = nil
+                if let steps = Spaces.switchTo(space: space) {
+                    Log.write("workspace \(n): its window did not lead to the full-screen Space, \(steps) to cross instead")
+                    self.fullscreenSpaceSwitched(to: n, space: space, steps: steps, byWindow: false)
+                    return
+                }
+            }
+            Log.write("workspace \(n): its full-screen Space was not reached")
+            self.fullscreenSpaces.showsDesktop(n)
+        }
+    }
+
+    /// Note the full-screen app Space the user is on, and whose it is; on a desktop, that the workspace shows its
+    /// desktop again. Not while a switch of our own is being drawn, when the active Space is one on the way.
+    private func observeFullscreenSpaces() {
+        guard config.useSpaces, Date().timeIntervalSince(switchedAt) > 0.8 else { return }
+        let now = Spaces.fullscreenState()
+        if let home = fullscreenSpaces.observe(fullscreen: now.active, desktop: now.desktop,
+                                               workspace: engine.currentWorkspace, living: now.all) {
+            Log.write("full-screen Space of workspace \(home)")
+        }
+        for space in Array(fullscreenWindows.keys) where !now.all.contains(space) { fullscreenWindows[space] = nil }
+        if let space = now.active, fullscreenWindows[space] == nil, let w = Windows.focusedFullscreenWindow(),
+           Spaces.isWindow(w.id, onlyOn: space) {
+            fullscreenWindows[space] = w
+        }
     }
 
     private func desktopSwitched(to n: Int, after delay: TimeInterval) {
@@ -1599,6 +1686,10 @@ final class Controller {
                 menu.addItem(entry)
             }
         }
+        if !config.systemStatus.isEmpty {
+            menu.addItem(NSMenuItem.separator())
+            addSystemSection(to: menu)
+        }
         menu.addItem(NSMenuItem.separator())
         if secureInput {
             let holder = Spaces.secureInputPID().flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
@@ -1616,6 +1707,34 @@ final class Controller {
         menu.addItem(withTitle: "Pause / resume tiling", action: #selector(MenuTarget.pause), keyEquivalent: "").target = target
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "Quit calmtile", action: #selector(MenuTarget.quit), keyEquivalent: "q").target = target
+    }
+
+    /// "This Mac": what `systemStatus` shows in the menu bar, in detail.
+    private func addSystemSection(to menu: NSMenu) {
+        let head = NSMenuItem(title: "This Mac", action: nil, keyEquivalent: "")
+        head.isEnabled = false
+        head.attributedTitle = NSAttributedString(string: head.title,
+            attributes: [.font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)])
+        menu.addItem(head)
+        for line in systemStats.details() {
+            let entry = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+            entry.isEnabled = false
+            entry.indentationLevel = 1
+            menu.addItem(entry)
+        }
+        let monitor = menu.addItem(withTitle: "Open Activity Monitor", action: #selector(MenuTarget.openActivityMonitor), keyEquivalent: "")
+        monitor.target = MenuTarget.shared
+        monitor.indentationLevel = 1
+    }
+
+    /// A click on the status block: the figures open "This Mac", the workspace calmtile's whole menu.
+    private func openStatusMenu(_ part: StatusBlock.Part, at corner: NSPoint) {
+        let menu = NSMenu()
+        switch part {
+        case .system: addSystemSection(to: menu)
+        case .workspace: rebuildMenu(menu)
+        }
+        menu.popUp(positioning: nil, at: corner, in: nil)
     }
 
     fileprivate func menuSelect(_ id: WindowID) {
@@ -1730,5 +1849,9 @@ final class MenuTarget: NSObject, NSMenuDelegate {
     @objc func pause() { controller?.menuPause() }
     @objc func toggleLogin() { LoginItem.toggle() }
     @objc func toggleSpotlight() { controller?.menuToggleSpotlight() }
+    @objc func openActivityMonitor() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.ActivityMonitor") else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
     @objc func quit() { NSApp.terminate(nil) }
 }

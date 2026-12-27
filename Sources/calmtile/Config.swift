@@ -173,6 +173,8 @@ struct Config {
     var menuBarBackground: String?
     /// calmtile's own status block (workspace, battery, day and time) over the menu bar's status items.
     var menuBarStatus = false
+    /// How busy the Mac is, in the status block and in calmtile's menu: "cpu", "memory", "disk". Empty: off.
+    var systemStatus: [SystemLoad.Item] = []
     /// A fixed bar along the top of the main display (Omarchy's Waybar): workspaces, day and time, battery.
     /// The tiles start below it.
     var bar = false
@@ -180,6 +182,9 @@ struct Config {
     var hideBarWhenMirrored = true
     /// macOS's menu bar is set to hide while the screen is mirrored, and put back afterwards.
     var hideMenuBarWhenMirrored = true
+    /// macOS's "show menu bar in full screen" is off while calmtile runs, and put back on quit: an app in macOS's
+    /// own full screen (a video in a browser) then has no black menu bar at the top.
+    var hideMenuBarInFullscreen = true
     var barBackground = "#000000"
     var barForeground = "#ffffff"
     var barHeight: CGFloat = 26
@@ -286,9 +291,9 @@ struct Config {
         let list: ((Any) -> Bool, String) = ({ $0 is [String] }, "a list of strings")
         var t = [String: ((Any) -> Bool, String)]()
         for k in ["gap", "outerGap", "mainWorkspaces", "desktops", "minTileWidth", "minTileHeight", "borderWidth", "borderRadius", "borderFlash", "barHeight", "cornerMasks"] { t[k] = number }
-        for k in ["useSpaces", "removeEmptyDesktops", "spotlightAppsOnly", "disableFourFingerGestures", "exitFullscreen", "backdrop", "bar", "hideBarWhenMirrored", "hideMenuBarWhenMirrored", "menuBarStatus"] { t[k] = flag }
+        for k in ["useSpaces", "removeEmptyDesktops", "spotlightAppsOnly", "disableFourFingerGestures", "exitFullscreen", "backdrop", "bar", "hideBarWhenMirrored", "hideMenuBarWhenMirrored", "hideMenuBarInFullscreen", "menuBarStatus"] { t[k] = flag }
         for k in ["borderColor", "backdropColor", "menuBarBackground", "barBackground", "barForeground", "theme", "scratchpadApp", "mouseModifier"] { t[k] = text }
-        for k in ["floatApps", "tileFixedApps", "ignoreApps", "passthroughApps", "fullscreenApps"] { t[k] = list }
+        for k in ["floatApps", "tileFixedApps", "ignoreApps", "passthroughApps", "fullscreenApps", "systemStatus"] { t[k] = list }
         t["floatTitles"] = ({ $0 is [String: [String]] }, "an object of lists of strings")
         t["bindings"] = ({ $0 is [String: String] }, "an object of strings")
         return t
@@ -317,7 +322,14 @@ struct Config {
             if let v = obj["bar"] as? Bool { cfg.bar = v }
             if let v = obj["hideBarWhenMirrored"] as? Bool { cfg.hideBarWhenMirrored = v }
             if let v = obj["hideMenuBarWhenMirrored"] as? Bool { cfg.hideMenuBarWhenMirrored = v }
+            if let v = obj["hideMenuBarInFullscreen"] as? Bool { cfg.hideMenuBarInFullscreen = v }
             if let v = obj["menuBarStatus"] as? Bool { cfg.menuBarStatus = v }
+            if let v = obj["systemStatus"] as? [String] {
+                for name in v where SystemLoad.Item(rawValue: name) == nil {
+                    problems.append("unknown entry in systemStatus: \(name) (\(SystemLoad.Item.allCases.map { $0.rawValue }.joined(separator: ", ")))")
+                }
+                cfg.systemStatus = SystemLoad.Item.allCases.filter { v.contains($0.rawValue) }
+            }
             for (key, path) in [("barBackground", \Config.barBackground), ("barForeground", \Config.barForeground)] {
                 guard let v = obj[key] as? String else { continue }
                 if NSColor(hex: v) == nil { problems.append("\(key) must look like #rrggbb: \(v)") } else { cfg[keyPath: path] = v }
@@ -393,7 +405,7 @@ struct Config {
         var obj: [String: Any] = [
             "mouseModifier": mouseModifier, "gap": Double(gap), "outerGap": Double(outerGap), "mainWorkspaces": mainWorkspaces, "useSpaces": useSpaces, "removeEmptyDesktops": removeEmptyDesktops, "desktops": desktops,
             "minTileWidth": Double(minTileWidth), "minTileHeight": Double(minTileHeight),
-            "borderWidth": Double(borderWidth), "borderRadius": Double(borderRadius), "borderFlash": borderFlash, "backdrop": backdrop, "cornerMasks": Double(cornerMasks), "bar": bar, "hideBarWhenMirrored": hideBarWhenMirrored, "hideMenuBarWhenMirrored": hideMenuBarWhenMirrored, "menuBarStatus": menuBarStatus, "barBackground": barBackground, "barForeground": barForeground, "barHeight": Double(barHeight), "theme": theme, "scratchpadApp": scratchpadApp,
+            "borderWidth": Double(borderWidth), "borderRadius": Double(borderRadius), "borderFlash": borderFlash, "backdrop": backdrop, "cornerMasks": Double(cornerMasks), "bar": bar, "hideBarWhenMirrored": hideBarWhenMirrored, "hideMenuBarWhenMirrored": hideMenuBarWhenMirrored, "hideMenuBarInFullscreen": hideMenuBarInFullscreen, "menuBarStatus": menuBarStatus, "systemStatus": systemStatus.map { $0.rawValue }, "barBackground": barBackground, "barForeground": barForeground, "barHeight": Double(barHeight), "theme": theme, "scratchpadApp": scratchpadApp,
             "spotlightAppsOnly": spotlightAppsOnly, "disableFourFingerGestures": disableFourFingerGestures, "exitFullscreen": exitFullscreen, "fullscreenApps": fullscreenApps, "floatApps": floatApps, "tileFixedApps": tileFixedApps, "floatTitles": floatTitles, "ignoreApps": ignoreApps, "passthroughApps": passthroughApps, "bindings": bindings,
         ]
         if let c = borderColor { obj["borderColor"] = c }

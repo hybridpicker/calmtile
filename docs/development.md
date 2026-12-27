@@ -20,9 +20,12 @@ again after each build.
 - `Sources/CalmCore` – dwindle tree (`DwindleTree.swift`), workspaces, focus and layout decisions
   (`Engine.swift`), fuzzy matching and the result order for the launcher (`Fuzzy.swift`), application names
   in the user's language read from the app's bundle (`AppNames.swift`), themes, the Spotlight category list,
-  whether the bar and the menu bar show while mirrored (`BarVisibility.swift`). No AppKit.
+  whether the bar and the menu bar show while mirrored (`BarVisibility.swift`), which menu bar preferences to
+  write and what the backup holds (`MenuBarSettings.swift`), which workspace a full-screen app's Space belongs
+  to (`FullscreenSpaces.swift`), processor and memory figures from the kernel's counters and when they warn
+  (`SystemLoad.swift`). No AppKit.
 - `Sources/calmcore-selftest` – the checks `scripts/build.sh` runs before every build (layout, workspaces,
-  focus, scratchpad, minimum sizes, monitors, launcher matching, translated application names, the bar while mirrored).
+  focus, scratchpad, minimum sizes, monitors, launcher matching, translated application names, the bar while mirrored, the menu bar preferences step by step, full-screen Spaces, the system figures).
 - `assets` – the logo and the app icon, both written by `swift scripts/make-icon.swift` from one list of
   tiles; run it from the top of the repository after changing them. `scripts/build.sh` copies the icon into
   the app.
@@ -31,7 +34,7 @@ again after each build.
   thread), `Controller.swift` (the loop that reconciles windows, applies the plan, handles actions, menu bar,
   mouse; the window listing of each tick runs on a serial queue of its own and the rest on the main thread), `Spaces.swift` (real desktops: window server calls, Mission Control through the Dock's
   accessibility tree, system shortcut state), `Launcher.swift`, `Config.swift`, `Border.swift`,
-  `Spotlight.swift`, `MenuBarHiding.swift` (macOS's menu bar while mirrored, with its backup), `LoginItem.swift`, `Log.swift` (the log file), `Profile.swift` (the profile line),
+  `Spotlight.swift`, `MenuBarHiding.swift` (macOS's menu bar while mirrored and over apps in full screen, with its backup), `StatusBlock.swift` (the block over the status items), `FixedLayer.swift` (the window server layer that keeps the bar and the block on every desktop, and the watch for Mission Control), `SystemStats.swift` (reads processor, memory and disk for it), `LoginItem.swift`, `Log.swift` (the log file), `Profile.swift` (the profile line),
   `main.swift` (one-shot commands and test aids).
 
 ## Log and debugging
@@ -223,8 +226,29 @@ On 11 Dec 2026 (MacBook Pro M1, Epson EH-TW7000 mirrored at 1920 × 1080, config
 
 Not verified: a second, extended (not mirrored) display with the projector, AirPlay mirroring, Keynote.
 
+On 12 Dec 2026 (same MacBook, no projector, installed build): started with `hideMenuBarInFullscreen` on,
+`AppleMenuBarVisibleInFullscreen` went from 1 to 0, the backup holds the 1 and names only that key, and the log
+says `menu bar: off in full screen`; `_HIHideMenuBar` stayed 0. Symbolic hot keys 79 and 81 ("Move left/right
+a space") are stored as Control+Fn with key codes 123 and 124 on this Mac.
+The owner then put a YouTube video in Chrome into full screen on workspace 2, pressed `⌘1` and `⌘2`: the log
+says `full-screen Space of workspace 2` and `to its full-screen Space, 6 to cross`, and the video was back, with
+no menu bar over it. Six slides in a row did not look good, so the way back now focuses the window in full
+screen first (one slide) and keeps the arrow presses for when that leads nowhere. A full-screen Space that
+already exists when calmtile starts is taken to belong to the workspace calmtile starts on (seen: workspace 1
+for a video entered on 2).
+
+On 27 Dec 2026 (desktops mode, six desktops, the owner switching): the `menuBarStatus` block of the installed build
+was on one Space only and off screen after a switch, while a test panel in the fixed layer stayed on top on both.
+The block moved into that layer afterwards; run on its own, its click panel covers the figures and the workspace
+and leaves battery, date and time free. Installed the same day: a posted click on the figures opens
+"This Mac", one on the workspace the whole menu; over an app in full screen the block is gone within 0.2 s and comes
+back on the desktop.
+
 Not verified yet:
 
+- The status block going away in Mission Control (`OverviewWatch`, now shared with the bar), and its menus on a
+  short click by hand (`--post-drag` holds the button for a second, and the menu closed after the release).
+- The way back to a full-screen app's Space by focusing its window (`fullscreenWindows` in `Controller.goTo`): written after the owner's test above, not seen yet. Also not seen: the arrow presses across a single Space, and the fallback from the one to the other.
 - A window that snaps in parked mode, on a second display, after a resize by hand or beside a second Terminal (self-tests only, the second display and the resize not even there). Terminal beside two apps in desktops mode was measured, see above.
 - The app icon as Finder and System Settings show it: the bundle holds it and names it, nobody has looked at it there.
 - `⌘⌥N` pressed as a real key combination (the action through the command file works, see above), `exitFullscreen: false`.

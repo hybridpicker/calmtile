@@ -1,13 +1,12 @@
 import AppKit
 
-/// Hides macOS's menu bar while the screen is mirrored (`hideMenuBarWhenMirrored`), the same switch as System
-/// Settings > Control Centre > "Automatically hide and show the menu bar", and puts the user's own value back
-/// afterwards. A system setting, so the original is saved first in ~/.config/calmtile/menubar-backup.plist; a backup
-/// that exists is never overwritten and is restored at the next start after a crash.
+/// Sets macOS's menu bar preferences, the same switches as System Settings > Control Centre: the menu bar hides
+/// while the screen is mirrored (`hideMenuBarWhenMirrored`), and the one over apps in full screen is off while
+/// calmtile runs (`hideMenuBarInFullscreen`). The user's own values are put back afterwards. System settings, so
+/// the originals are saved first in ~/.config/calmtile/menubar-backup.plist and restored at the next start after
+/// a crash. Which keys change when is `MenuBarSettings` (CalmCore).
 enum MenuBarHiding {
-    /// (key, value while mirrored): "Automatically hide and show the menu bar", and "Show menu bar in full screen",
-    /// which otherwise keeps a black menu bar over an app in full screen (Chrome, a presentation).
-    private static let targets: [(key: String, hidden: Bool)] = [("_HIHideMenuBar", true), ("AppleMenuBarVisibleInFullscreen", false)]
+    private static let keys = [MenuBarSettings.hideKey, MenuBarSettings.fullscreenKey]
 
     static var backupPath: String {
         return NSString(string: "~/.config/calmtile/menubar-backup.plist").expandingTildeInPath
@@ -15,9 +14,9 @@ enum MenuBarHiding {
 
     static var hasBackup: Bool { return FileManager.default.fileExists(atPath: backupPath) }
 
-    /// calmtile has hidden the menu bar. A running app is not told that the usable area grew when the menu bar is
-    /// set to hide (only the other way round), so `Screens.monitors` takes the full height while this is set.
-    private(set) static var active = hasBackup
+    /// calmtile has set the menu bar to hide. A running app is not told that the usable area grew when the menu bar
+    /// is set to hide (only the other way round), so `Screens.monitors` takes the full height while this is set.
+    private(set) static var active = loadBackup()?.index(forKey: MenuBarSettings.hideKey) != nil
 
     private static func read(_ key: String) -> Bool? {
         CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
@@ -37,41 +36,71 @@ enum MenuBarHiding {
         }
     }
 
-    /// Hide the menu bar, also in full screen. Settings that are already so are the user's and left alone. Idempotent.
-    static func hide() {
-        guard !hasBackup else { active = true; return }
-        let change = targets.filter { read($0.key) != $0.hidden }
-        guard !change.isEmpty else { return }
-        // key -> original value; a key that was not set is left out and removed again on restore.
-        var saved = [String: Any]()
-        for t in change { if let v = read(t.key) { saved[t.key] = v } }
-        saved["changed"] = change.map { $0.key }
+    /// The backup: key -> the user's own value (nil: the key was not set). Empty without a backup file, nil when
+    /// the file cannot be read. On disk: the values that were set, and "changed" with every key calmtile wrote.
+    private static func loadBackup() -> [String: Bool?]? {
+        guard hasBackup else { return [:] }
+        guard let data = FileManager.default.contents(atPath: backupPath),
+              let plist = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
+              let changed = plist["changed"] as? [String] else { return nil }
+        var saved = [String: Bool?]()
+        for key in changed where keys.contains(key) { saved.updateValue(plist[key] as? Bool, forKey: key) }
+        return saved
+    }
+
+    private static func storeBackup(_ saved: [String: Bool?]) -> Bool {
+        if saved.isEmpty {
+            try? FileManager.default.removeItem(atPath: backupPath)
+            return true
+        }
+        var plist: [String: Any] = ["changed": saved.keys.sorted()]
+        for (key, value) in saved { if let value { plist[key] = value } }
         do {
             try FileManager.default.createDirectory(atPath: (backupPath as NSString).deletingLastPathComponent,
                                                     withIntermediateDirectories: true)
-            let data = try PropertyListSerialization.data(fromPropertyList: saved, format: .xml, options: 0)
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             try data.write(to: URL(fileURLWithPath: backupPath), options: .atomic)
+            return true
         } catch {
-            Log.write("menu bar: cannot write backup, leaving it alone")
+            return false
+        }
+    }
+
+    /// Bring the preferences to what is wanted now. `hideBar`: the menu bar hides, also in full screen (while
+    /// mirrored). `hideInFullscreen`: only the menu bar over apps in full screen goes. Settings that are already so
+    /// are the user's and left alone. Idempotent.
+    static func apply(hideBar: Bool, hideInFullscreen: Bool) {
+        guard let saved = loadBackup() else {
+            Log.write("menu bar: backup unreadable, kept at \(backupPath)")
             return
         }
-        write(Dictionary(uniqueKeysWithValues: change.map { ($0.key, Optional($0.hidden)) }))
-        active = true
-        Log.write("menu bar: hidden while mirrored")
+        var current = [String: Bool]()
+        for key in keys { if let v = read(key) { current[key] = v } }
+        let step = MenuBarSettings.step(wanted: MenuBarSettings.wanted(hideBar: hideBar, hideInFullscreen: hideInFullscreen),
+                                        current: current, saved: saved)
+        active = step.saved.index(forKey: MenuBarSettings.hideKey) != nil
+        guard step.write.count > 0 else { return }
+        // The user's values are on disk before a preference changes, and stay there until it is put back.
+        guard storeBackup(saved.merging(step.saved) { old, _ in old }) else {
+            Log.write("menu bar: cannot write backup, leaving it alone")
+            active = saved.index(forKey: MenuBarSettings.hideKey) != nil
+            return
+        }
+        write(step.write)
+        _ = storeBackup(step.saved)
+        let had = { (key: String) in saved.index(forKey: key) != nil }
+        let has = { (key: String) in step.saved.index(forKey: key) != nil }
+        if has(MenuBarSettings.hideKey) && !had(MenuBarSettings.hideKey) {
+            Log.write("menu bar: hidden while mirrored")
+        } else if had(MenuBarSettings.hideKey) && !has(MenuBarSettings.hideKey) || step.saved.isEmpty {
+            Log.write("menu bar: restored")
+        } else if has(MenuBarSettings.fullscreenKey) && !had(MenuBarSettings.fullscreenKey) {
+            Log.write("menu bar: off in full screen")
+        }
     }
 
     /// Put the original values back and drop the backup.
     static func restore() {
-        guard hasBackup else { return }
-        guard let data = FileManager.default.contents(atPath: backupPath),
-              let saved = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
-              let changed = saved["changed"] as? [String] else {
-            Log.write("menu bar: backup unreadable, kept at \(backupPath)")
-            return
-        }
-        write(Dictionary(uniqueKeysWithValues: changed.map { ($0, saved[$0] as? Bool) }))
-        try? FileManager.default.removeItem(atPath: backupPath)
-        active = false
-        Log.write("menu bar: restored")
+        apply(hideBar: false, hideInFullscreen: false)
     }
 }

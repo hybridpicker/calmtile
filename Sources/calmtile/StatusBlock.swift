@@ -1,30 +1,65 @@
 import AppKit
 import IOKit.ps
+import CalmCore
 
-/// calmtile's own status block over the right end of the menu bar (`menuBarStatus`): workspace, battery, day and
-/// time, evenly spaced, on the menu bar's colour. macOS 26 lets no app remove the Control Center icon or close the
-/// gap it would leave, so the block covers all status items instead. The app menus on the left stay free.
-/// Click-through: a click still reaches the status item underneath (calmtile's own menu sits under the `▦`).
+/// calmtile's own status block over the right end of the menu bar (`menuBarStatus`): how busy the Mac is
+/// (`systemStatus`), workspace, battery, day and time, evenly spaced, on the menu bar's colour. macOS 26 lets no app
+/// remove the Control Center icon or close the gap it would leave, so the block covers all status items instead. The
+/// app menus on the left stay free. A click on the figures or the workspace opens a menu (`onClick`); the rest is
+/// click-through and reaches the status item underneath. Like the bar it sits in the fixed layer: with
+/// `canJoinAllSpaces` alone it was seen on one desktop only and stayed behind on a switch.
 final class StatusBlock {
+    enum Part { case system, workspace }
+
     private let panel: NSPanel
+    /// Transparent, over the parts that take clicks: a window is click-through as a whole or not at all.
+    private let clickPanel: NSPanel
     private let view = StatusBlockView()
+    private let clickView = ClickView()
+    private let overview = OverviewWatch()
     private var clockTimer: Timer?
+    private var inFixedLayer = false
+    private var loggedNoLayer = false
+
+    /// The part clicked and where its menu belongs: the top left corner, in screen coordinates.
+    var onClick: ((Part, NSPoint) -> Void)?
 
     init() {
-        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isReleasedWhenClosed = false
+        panel = StatusBlock.makePanel()
         panel.isOpaque = true
-        panel.hasShadow = false
-        panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = true
-        // Above the status items, below pop-up menus (Control Center's panel, calmtile's menu), like the bar.
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 1)
-        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.contentView = view
+        clickPanel = StatusBlock.makePanel()
+        clickPanel.isOpaque = false
+        clickPanel.backgroundColor = .clear
+        clickPanel.ignoresMouseEvents = false   // set explicitly, or clicks fall through where nothing is drawn
+        clickPanel.contentView = clickView
+        clickView.onClick = { [weak self] in self?.clicked(at: $0) }
+        overview.onChange = { [weak self] open in if open { self?.orderOut() } }   // the next `show` brings it back
+    }
+
+    private static func makePanel() -> NSPanel {
+        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isReleasedWhenClosed = false
+        p.hasShadow = false
+        p.hidesOnDeactivate = false
+        p.becomesKeyOnlyIfNeeded = true
+        // Above the status items, below pop-up menus (Control Center's panel, calmtile's menu), like the bar.
+        p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 1)
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        return p
     }
 
     var color = NSColor.black {
         didSet { panel.backgroundColor = color; view.background = color; view.needsDisplay = true }
+    }
+
+    /// What of `system` is shown (`systemStatus`).
+    var systemItems = [SystemLoad.Item]() {
+        didSet { if systemItems != oldValue { view.systemItems = systemItems; view.needsDisplay = true } }
+    }
+    var system = SystemStats.Reading() {
+        didSet { if system != oldValue { view.system = system; view.needsDisplay = true } }
     }
 
     /// `workspace` is the status item's title ("▦ 1", "▦ ⏸").
@@ -32,6 +67,8 @@ final class StatusBlock {
         guard let main = NSScreen.screens.first else { hide(); return }
         let menuBar = main.frame.maxY - main.visibleFrame.maxY
         guard menuBar > 0 else { hide(); return }
+        overview.start()
+        if overview.isOpen() { orderOut(); return }
         if view.workspace != workspace { view.workspace = workspace; view.needsDisplay = true }
         if clockTimer == nil {
             refreshClock()
@@ -44,13 +81,36 @@ final class StatusBlock {
         let left = min(StatusBlock.leftmostStatusItem(on: main, menuBar: menuBar) ?? right, right - view.contentWidth()) - 8
         let r = NSRect(x: left, y: main.frame.maxY - menuBar, width: right - left, height: menuBar)
         if panel.frame != r { panel.setFrame(r, display: true) }
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        let area = view.clickArea()
+        let c = NSRect(x: r.minX + area.minX, y: r.minY, width: area.width, height: r.height)
+        if clickPanel.frame != c { clickPanel.setFrame(c, display: true) }
+        // Without the fixed layer the panels are on one desktop only and have to follow to the next.
+        if !panel.isVisible || !clickPanel.isVisible || (!inFixedLayer && !panel.isOnActiveSpace) { order() }
+    }
+
+    private func order() {
+        panel.orderFrontRegardless()
+        clickPanel.orderFrontRegardless()
+        inFixedLayer = [panel, clickPanel].allSatisfy { FixedLayer.hold($0) }
+        if !inFixedLayer, !loggedNoLayer {
+            loggedNoLayer = true
+            Log.write("status block: the fixed layer is not available, it follows the desktops a moment late")
+        }
+    }
+
+    private func orderOut() {
+        for p in [panel, clickPanel] where p.isVisible { p.orderOut(nil) }
+    }
+
+    private func clicked(at p: NSPoint) {
+        guard let hit = view.part(atX: p.x - panel.frame.minX) else { return }
+        onClick?(hit.part, NSPoint(x: panel.frame.minX + hit.minX, y: panel.frame.minY))
     }
 
     func hide() {
         clockTimer?.invalidate()
         clockTimer = nil
-        if panel.isVisible { panel.orderOut(nil) }
+        orderOut()
     }
 
     private func refreshClock() {
@@ -98,10 +158,25 @@ final class StatusBlock {
     }
 }
 
+/// Draws nothing; hands over where it was clicked, in screen coordinates.
+private final class ClickView: NSView {
+    var onClick: ((NSPoint) -> Void)?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
+    override func mouseDown(with event: NSEvent) { clicked(event) }
+    override func rightMouseDown(with event: NSEvent) { clicked(event) }
+    /// Where the event happened, not where the pointer is by now: on a busy Mac it has moved on.
+    private func clicked(_ event: NSEvent) {
+        guard let window else { return }
+        onClick?(window.convertPoint(toScreen: event.locationInWindow))
+    }
+}
+
 private final class StatusBlockView: NSView {
     var workspace = ""
     var clock = ""
     var battery: StatusBlock.Battery?
+    var systemItems = [SystemLoad.Item]()
+    var system = SystemStats.Reading()
     var background = NSColor.black
     private let foreground = NSColor.white
     private let spacing: CGFloat = 18
@@ -124,48 +199,109 @@ private final class StatusBlockView: NSView {
     static func clockText(_ date: Date) -> String {
         return "\(dayFormatter.string(from: date))  \(timeFormatter.string(from: date))"
     }
-    private static let percentFormatter: NumberFormatter = {
-        let f = NumberFormatter()
-        f.numberStyle = .percent
-        f.locale = Locale.current
-        return f
-    }()
-
     private var font: NSFont { return NSFont.menuBarFont(ofSize: 0) }
 
-    /// The pieces from left to right: text, or the battery symbol followed by its text.
-    private func pieces() -> [(symbol: NSImage?, text: NSAttributedString)] {
+    /// Text, or a symbol followed by its text. `minTextWidth` keeps the pieces left of it still while the figure changes.
+    private struct Piece {
+        var symbol: NSImage?
+        let text: NSAttributedString
+        var minTextWidth: CGFloat = 0
+        var part: StatusBlock.Part?   // nil: not clickable
+        var width: CGFloat { return (symbol.map { $0.size.width + 5 } ?? 0) + max(minTextWidth, ceil(text.size().width)) }
+    }
+
+    private func symbol(_ name: String, _ color: NSColor) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: font.pointSize, weight: .regular)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+    }
+
+    /// One figure of `systemStatus`; nil while there is no reading yet.
+    private func piece(_ item: SystemLoad.Item) -> Piece? {
+        let name: String, text: String, widest: String, level: SystemLoad.Level
+        switch item {
+        case .cpu:
+            guard let cpu = system.cpu else { return nil }
+            (name, text, widest) = ("cpu", SystemStats.percent(cpu), SystemStats.percent(0.88))
+            level = SystemLoad.cpuLevel(cpu)
+        case .memory:
+            guard system.memoryUsed > 0 else { return nil }
+            (name, text, widest) = ("memorychip", SystemStats.percent(system.memoryShare), SystemStats.percent(0.88))
+            level = SystemLoad.memoryLevel(pressure: system.memoryPressure)
+        case .disk:
+            guard let free = system.diskFree, let total = system.diskTotal else { return nil }
+            (name, text, widest) = ("internaldrive", SystemStats.shortDisk(free), "")
+            level = SystemLoad.diskLevel(free: free, total: total)
+        }
+        let color: NSColor
+        switch level {
+        case .normal: color = foreground
+        case .warning: color = .systemOrange
+        case .critical: color = .systemRed
+        }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular), .foregroundColor: color,
+        ]
+        return Piece(symbol: symbol(name, color), text: NSAttributedString(string: text, attributes: attrs),
+                     minTextWidth: ceil(NSAttributedString(string: widest, attributes: attrs).size().width), part: .system)
+    }
+
+    /// The pieces from left to right. The clickable ones come first, so one panel covers them.
+    private func pieces() -> [Piece] {
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground]
-        var out = [(symbol: NSImage?, text: NSAttributedString)]()
-        if !workspace.isEmpty { out.append((nil, NSAttributedString(string: workspace, attributes: attrs))) }
+        var out = systemItems.compactMap { piece($0) }
+        if !workspace.isEmpty { out.append(Piece(text: NSAttributedString(string: workspace, attributes: attrs), part: .workspace)) }
         if let b = battery {
             let name = b.charging ? "battery.100percent.bolt"
                 : "battery.\([0, 25, 50, 75, 100].min(by: { abs($0 - b.percent) < abs($1 - b.percent) }) ?? 100)percent"
-            let config = NSImage.SymbolConfiguration(pointSize: font.pointSize, weight: .regular)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [foreground]))
-            let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
-            let text = StatusBlockView.percentFormatter.string(from: NSNumber(value: Double(b.percent) / 100)) ?? "\(b.percent)%"
-            out.append((symbol, NSAttributedString(string: text, attributes: attrs)))
+            out.append(Piece(symbol: symbol(name, foreground),
+                             text: NSAttributedString(string: SystemStats.percent(Double(b.percent) / 100), attributes: attrs)))
         }
-        if !clock.isEmpty { out.append((nil, NSAttributedString(string: clock, attributes: attrs))) }
+        if !clock.isEmpty { out.append(Piece(text: NSAttributedString(string: clock, attributes: attrs))) }
         return out
-    }
-
-    private func width(_ p: (symbol: NSImage?, text: NSAttributedString)) -> CGFloat {
-        return (p.symbol.map { $0.size.width + 5 } ?? 0) + ceil(p.text.size().width)
     }
 
     func contentWidth() -> CGFloat {
         let ps = pieces()
-        return ps.reduce(0) { $0 + width($1) } + spacing * CGFloat(max(0, ps.count - 1)) + rightPadding
+        return ps.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, ps.count - 1)) + rightPadding
+    }
+
+    /// Every piece with its left edge.
+    private func layout(width: CGFloat) -> [(piece: Piece, x: CGFloat)] {
+        var x = width - rightPadding
+        var out = [(piece: Piece, x: CGFloat)]()
+        for p in pieces().reversed() {
+            x -= p.width
+            out.append((p, x))
+            x -= spacing
+        }
+        return out.reversed()
+    }
+
+    /// The clickable pieces with half the gap on either side, so there is no dead spot between them.
+    private func clickable() -> [(part: StatusBlock.Part, x: CGFloat, from: CGFloat, to: CGFloat)] {
+        return layout(width: bounds.width).compactMap { p, x in
+            p.part.map { ($0, x, x - spacing / 2, x + p.width + spacing / 2) }
+        }
+    }
+
+    func clickArea() -> (minX: CGFloat, width: CGFloat) {
+        let c = clickable()
+        guard let first = c.first, let last = c.last else { return (0, 0) }
+        return (first.from, last.to - first.from)
+    }
+
+    /// The part at `x`, and the left edge its menu lines up with: the first piece of that part.
+    func part(atX x: CGFloat) -> (part: StatusBlock.Part, minX: CGFloat)? {
+        let c = clickable()
+        guard let hit = c.first(where: { x >= $0.from && x <= $0.to }) else { return nil }
+        return (hit.part, (c.first { $0.part == hit.part } ?? hit).from)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         background.setFill()
         bounds.fill()
-        var x = bounds.width - rightPadding
-        for p in pieces().reversed() {
-            x -= width(p)
+        for (p, x) in layout(width: bounds.width) {
             var px = x
             if let s = p.symbol {
                 s.draw(in: NSRect(x: px, y: (bounds.height - s.size.height) / 2, width: s.size.width, height: s.size.height),
@@ -173,7 +309,6 @@ private final class StatusBlockView: NSView {
                 px += s.size.width + 5
             }
             p.text.draw(at: NSPoint(x: px, y: (bounds.height - p.text.size().height) / 2))
-            x -= spacing
         }
     }
 }
