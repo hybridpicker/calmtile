@@ -37,7 +37,9 @@ final class BackdropOverlay {
 
 /// A solid colour behind the menu bar of the main display (`menuBarBackground`). Since macOS 26 the menu bar has no
 /// background of its own and shows the wallpaper through it; this layer, on the desktop's level, sits under the menu
-/// bar so it reads on one calm colour instead. Click-through; gone while the menu bar is set to hide.
+/// bar so it reads on one calm colour instead. Click-through; gone while the menu bar is set to hide. It sits in the
+/// fixed layer, or it would slide with the desktops on every switch while the status block over it stays. Its low
+/// level counts there too: under the menu bar and every app, a full-screen one included, and over the wallpaper.
 final class MenuBarStrip {
     private let window: NSWindow
     private var lastFrame: NSRect?
@@ -64,6 +66,7 @@ final class MenuBarStrip {
         lastFrame = frame
         window.setFrame(frame, display: false)
         window.orderFrontRegardless()
+        FixedLayer.hold(window)
     }
 
     func hide() {

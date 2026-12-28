@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Desktops mode: a calmer top edge when switching with `⌘1…9`. The number in the `menuBarStatus` block changes with the
+  key press and fades over; before, it jumped once the slide was over. Digits all take the same width and the block's
+  left edge stays put, so the figures next to the number no longer twitch, and the block no
+  longer stretches over half the menu bar for a moment during the slide. The `menuBarBackground` strip stays in place
+  instead of sliding with the desktops, and the block fades out over an app in full screen.
 - Desktops mode: a new window no longer cuts the focused tile into slivers. When halving it would leave less than
   `minTileWidth` × `minTileHeight`, it is split the other way, or the largest other tile is split; when no tile has
   room, the largest one shrinks. Four windows on 1440 x 900 make a two by two grid (before: two of them 360 pt wide).

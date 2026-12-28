@@ -258,8 +258,17 @@ On 28 Dec 2026 (installed build, desktops mode, no gaps, an empty desktop, three
 - A restart with one Terminal floated by hand: all windows of both desktops where they were, 4 pt off at a Terminal's
   character grid.
 
+Also on 28 Dec 2026, run on their own and not in the installed build: a window on the `menuBarBackground` strip's
+level, held in the fixed layer, lies under the menu bar and over the wallpaper and Finder's desktop; the status block
+keeps its frame through workspaces 1 to 9, fades out in 0.15 s and is back at full opacity when shown during the fade.
+In the installed build, the window server read every few ms: during a switch the status block stretched from 462 to as
+much as 1177 pt for 40 to 190 ms, because it measured the menu bar's status items while they slid along. It now measures
+only with the desktops at rest; over `⌘2` and `⌘1` two seconds apart neither the block nor the strip moved at all.
+
 Not verified yet:
 
+- The number fading over on a switch (nobody has looked at it yet), and the `menuBarBackground` strip in the fixed
+  layer under an app in full screen and in Mission Control.
 - Choosing a roomier tile for a new window, turning splits after a close and regrouping for minimum sizes with real
   windows: covered by the self-test only.
 - A window that floated for lack of room coming back, dropping a window above, left or right of a tile, free

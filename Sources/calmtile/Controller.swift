@@ -572,6 +572,7 @@ final class Controller {
             let left = engine.currentWorkspace
             engine.switchWorkspace(n)   // the user switched desktops by gesture or Mission Control
             switchedAt = Date()
+            updateStatus()
             removeIfEmpty(left)
         }
 
@@ -881,7 +882,8 @@ final class Controller {
     /// Space or Mission Control, where the menu bar is not shown in its place.
     private func updateStatusBlock() {
         guard config.menuBarStatus, !barShown, menuBarExtrasShown, !overview, !Spaces.fullscreenSpaceActive() else { statusBlock.hide(); return }
-        statusBlock.show(workspace: statusItem?.button?.title ?? "\u{25A6} \(engine.currentWorkspace)")
+        let settled = !config.useSpaces || (Date().timeIntervalSince(switchedAt) > 0.8 && Spaces.shownSpaces().count <= 1)
+        statusBlock.show(workspace: statusItem?.button?.title ?? "\u{25A6} \(engine.currentWorkspace)", settled: settled)
     }
 
     /// Plugging in a display sends several screen notifications within a second, and the mirror set is only
@@ -1469,6 +1471,7 @@ final class Controller {
             return
         }
         engine.switchWorkspace(n)
+        updateStatus()
         applyPlan()
         focusEngineChoice()
         updateBorder()
@@ -1485,6 +1488,7 @@ final class Controller {
         if left != n { removeIfEmpty(left) }
         // The desktops crossed on the way are not where the user is: nothing looks at them until the last step.
         switchedAt = Date().addingTimeInterval(Double(max(0, steps - 1)) * Spaces.spaceStepInterval)
+        updateStatus()
         listAllUntil = switchedAt.addingTimeInterval(1.5)
         applied = [:]
         updateBar()
@@ -1541,6 +1545,7 @@ final class Controller {
         cornerMasks.hide()
         if left != n { removeIfEmpty(left) }
         switchedAt = Date()
+        updateStatus()   // with the key press, not when the slide is over
         listAllUntil = switchedAt.addingTimeInterval(1.5)
         applied = [:]
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -1873,7 +1878,10 @@ final class Controller {
         // □ instead of ▦ (no grid) while the current workspace is free.
         let title = paused ? "\u{25A6} \u{23F8}"
             : "\(engine.isFree(engine.currentWorkspace) ? "\u{25A1}" : "\u{25A6}") \(engine.currentWorkspace)"
-        if statusItem?.button?.title != title { statusItem?.button?.title = title }
+        if statusItem?.button?.title != title {
+            statusItem?.button?.title = title
+            updateStatusBlock()   // it shows the same text
+        }
     }
 
     private func notify(_ text: String) {

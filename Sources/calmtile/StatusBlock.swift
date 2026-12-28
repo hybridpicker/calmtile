@@ -20,6 +20,9 @@ final class StatusBlock {
     private var clockTimer: Timer?
     private var inFixedLayer = false
     private var loggedNoLayer = false
+    private var fadingOut = false
+    /// From the leftmost status item to the right edge, as last measured with the desktops at rest.
+    private var statusItemsWidth: CGFloat = 0
 
     /// The part clicked and where its menu belongs: the top left corner, in screen coordinates.
     var onClick: ((Part, NSPoint) -> Void)?
@@ -28,6 +31,7 @@ final class StatusBlock {
         panel = StatusBlock.makePanel()
         panel.isOpaque = true
         panel.ignoresMouseEvents = true
+        view.wantsLayer = true   // for the crossfade to the next workspace
         panel.contentView = view
         clickPanel = StatusBlock.makePanel()
         clickPanel.isOpaque = false
@@ -62,14 +66,20 @@ final class StatusBlock {
         didSet { if system != oldValue { view.system = system; view.needsDisplay = true } }
     }
 
-    /// `workspace` is the status item's title ("▦ 1", "▦ ⏸").
-    func show(workspace: String) {
+    /// `workspace` is the status item's title ("▦ 1", "▦ ⏸"). `settled`: no desktop switch is being drawn. During
+    /// one the menu bar's status items slide along with the desktops, and a block that measured them then stretched
+    /// over half the menu bar for a moment (seen: 1177 points instead of 462).
+    func show(workspace: String, settled: Bool) {
         guard let main = NSScreen.screens.first else { hide(); return }
         let menuBar = main.frame.maxY - main.visibleFrame.maxY
         guard menuBar > 0 else { hide(); return }
         overview.start()
         if overview.isOpen() { orderOut(); return }
-        if view.workspace != workspace { view.workspace = workspace; view.needsDisplay = true }
+        if view.workspace != workspace {
+            if panel.isVisible { view.crossfade() }
+            view.workspace = workspace
+            view.needsDisplay = true
+        }
         if clockTimer == nil {
             refreshClock()
             let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.refreshClock() }
@@ -78,12 +88,18 @@ final class StatusBlock {
         }
         // From a little left of the leftmost status item (or as far as the contents need) to the right edge.
         let right = main.frame.maxX
-        let left = min(StatusBlock.leftmostStatusItem(on: main, menuBar: menuBar) ?? right, right - view.contentWidth()) - 8
+        if settled { statusItemsWidth = right - (StatusBlock.leftmostStatusItem(on: main, menuBar: menuBar) ?? right) }
+        var left = right - max(statusItemsWidth, view.contentWidth()) - 8
+        // The status items move by a point or two with every workspace number and figure: the edge does not follow
+        // that, it would twitch on each switch. The 8 points of room above take the small steps to the left.
+        let shown = panel.frame
+        if panel.isVisible, shown.maxX == right, shown.minX > left - 24, shown.minX <= left + 6 { left = shown.minX }
         let r = NSRect(x: left, y: main.frame.maxY - menuBar, width: right - left, height: menuBar)
         if panel.frame != r { panel.setFrame(r, display: true) }
         let area = view.clickArea()
         let c = NSRect(x: r.minX + area.minX, y: r.minY, width: area.width, height: r.height)
         if clickPanel.frame != c { clickPanel.setFrame(c, display: true) }
+        if fadingOut { fadingOut = false; setAlpha(1) }
         // Without the fixed layer the panels are on one desktop only and have to follow to the next.
         if !panel.isVisible || !clickPanel.isVisible || (!inFixedLayer && !panel.isOnActiveSpace) { order() }
     }
@@ -100,6 +116,27 @@ final class StatusBlock {
 
     private func orderOut() {
         for p in [panel, clickPanel] where p.isVisible { p.orderOut(nil) }
+        if fadingOut { fadingOut = false; setAlpha(1) }
+    }
+
+    /// At once, also when a fade is under way.
+    private func setAlpha(_ alpha: CGFloat) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().alphaValue = alpha
+        }
+    }
+
+    private func fadeOut() {
+        if clickPanel.isVisible { clickPanel.orderOut(nil) }
+        guard panel.isVisible, !fadingOut else { return }
+        fadingOut = true
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.15
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            if self?.fadingOut == true { self?.orderOut() }   // not when `show` came in between
+        })
     }
 
     private func clicked(at p: NSPoint) {
@@ -110,7 +147,7 @@ final class StatusBlock {
     func hide() {
         clockTimer?.invalidate()
         clockTimer = nil
-        orderOut()
+        fadeOut()
     }
 
     private func refreshClock() {
@@ -199,7 +236,19 @@ private final class StatusBlockView: NSView {
     static func clockText(_ date: Date) -> String {
         return "\(dayFormatter.string(from: date))  \(timeFormatter.string(from: date))"
     }
-    private var font: NSFont { return NSFont.menuBarFont(ofSize: 0) }
+    /// The menu bar's font with digits of one width, so nothing moves when a number changes.
+    private var font: NSFont {
+        return NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
+    }
+
+    /// The next drawing fades in over the present one instead of replacing it at once.
+    func crossfade() {
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.2
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer?.add(fade, forKey: kCATransition)
+    }
 
     /// Text, or a symbol followed by its text. `minTextWidth` keeps the pieces left of it still while the figure changes.
     private struct Piece {
@@ -240,7 +289,7 @@ private final class StatusBlockView: NSView {
         case .critical: color = .systemRed
         }
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular), .foregroundColor: color,
+            .font: font, .foregroundColor: color,
         ]
         return Piece(symbol: symbol(name, color), text: NSAttributedString(string: text, attributes: attrs),
                      minTextWidth: ceil(NSAttributedString(string: widest, attributes: attrs).size().width), part: .system)
@@ -250,7 +299,10 @@ private final class StatusBlockView: NSView {
     private func pieces() -> [Piece] {
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground]
         var out = systemItems.compactMap { piece($0) }
-        if !workspace.isEmpty { out.append(Piece(text: NSAttributedString(string: workspace, attributes: attrs), part: .workspace)) }
+        if !workspace.isEmpty {
+            let widest = ["\u{25A6} 0", "\u{25A1} 0"].map { ceil(NSAttributedString(string: $0, attributes: attrs).size().width) }.max() ?? 0
+            out.append(Piece(text: NSAttributedString(string: workspace, attributes: attrs), minTextWidth: widest, part: .workspace))
+        }
         if let b = battery {
             let name = b.charging ? "battery.100percent.bolt"
                 : "battery.\([0, 25, 50, 75, 100].min(by: { abs($0 - b.percent) < abs($1 - b.percent) }) ?? 100)percent"
