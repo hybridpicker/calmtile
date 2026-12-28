@@ -18,7 +18,8 @@ again after each build.
 ## Structure
 
 - `Sources/CalmCore` – dwindle tree (`DwindleTree.swift`), workspaces, focus and layout decisions
-  (`Engine.swift`), fuzzy matching and the result order for the launcher (`Fuzzy.swift`), application names
+  (`Engine.swift`), the arrangement as it is written to a file and the minimum sizes per app (`SavedLayout.swift`), fuzzy
+  matching and the result order for the launcher (`Fuzzy.swift`), application names
   in the user's language read from the app's bundle (`AppNames.swift`), themes, the Spotlight category list,
   whether the bar and the menu bar show while mirrored (`BarVisibility.swift`), which menu bar preferences to
   write and what the backup holds (`MenuBarSettings.swift`), which workspace a full-screen app's Space belongs
@@ -34,7 +35,7 @@ again after each build.
   thread), `Controller.swift` (the loop that reconciles windows, applies the plan, handles actions, menu bar,
   mouse; the window listing of each tick runs on a serial queue of its own and the rest on the main thread), `Spaces.swift` (real desktops: window server calls, Mission Control through the Dock's
   accessibility tree, system shortcut state), `Launcher.swift`, `Config.swift`, `Border.swift`,
-  `Spotlight.swift`, `MenuBarHiding.swift` (macOS's menu bar while mirrored and over apps in full screen, with its backup), `StatusBlock.swift` (the block over the status items), `FixedLayer.swift` (the window server layer that keeps the bar and the block on every desktop, and the watch for Mission Control), `SystemStats.swift` (reads processor, memory and disk for it), `LoginItem.swift`, `Log.swift` (the log file), `Profile.swift` (the profile line),
+  `Spotlight.swift`, `MenuBarHiding.swift` (macOS's menu bar while mirrored and over apps in full screen, with its backup), `StatusBlock.swift` (the block over the status items), `FixedLayer.swift` (the window server layer that keeps the bar and the block on every desktop, and the watch for Mission Control), `SystemStats.swift` (reads processor, memory and disk for it), `LoginItem.swift`, `Memory.swift` (reads and writes the saved arrangement and the minimum sizes), `Log.swift` (the log file), `Profile.swift` (the profile line),
   `main.swift` (one-shot commands and test aids).
 
 ## Log and debugging
@@ -79,6 +80,8 @@ not trusted and gets nothing.
 - `open -g -n -a ~/Applications/calmtile.app --args --post-drag x0 y0 x1 y1` drags with the left button from one
   point to another (global coordinates), for the title-bar drag. Mouse events posted by a tool started from a
   shell are dropped by macOS, because the shell's app has no Accessibility grant.
+  On real desktops start the binary from a one-shot launchd job (`launchctl bootstrap gui/$(id -u) job.plist`, `RunAtLoad`)
+  instead of `open`: nothing is re-activated then, and the drag stays on the test desktop.
 - `scripts/matrix.sh` runs every action once through the command file on the workspace shown and reports the
   log lines that point at a problem (numbers and bundle ids only). Use a test desktop.
 - **Do not judge desktop switching through helper launches.** Launching any helper app from a shell
@@ -244,10 +247,23 @@ and leaves battery, date and time free. Installed the same day: a posted click o
 "This Mac", one on the workspace the whole menu; over an app in full screen the block is gone within 0.2 s and comes
 back on the desktop.
 
+On 28 Dec 2026 (installed build, desktops mode, no gaps, an empty desktop, three Terminals, frames from the window server):
+
+- `resize` and `balance`; an edge pulled by 117 pt and a corner by 192 x 129 pt with `--post-drag`: the window keeps
+  the size and the neighbours close up; the right screen edge pulled in snaps back.
+- A window dropped near the lower edge of a tile goes below it; in the middle the two swap.
+- Dictionary pushed against its minimum width (400): four presses against it, the first one back moves the divider.
+- Font Book opened three times: measured and moved the first time (width) and the second (height, as it was stacked
+  then), at its place without a second write the third time.
+- A restart with one Terminal floated by hand: all windows of both desktops where they were, 4 pt off at a Terminal's
+  character grid.
+
 Not verified yet:
 
 - Choosing a roomier tile for a new window, turning splits after a close and regrouping for minimum sizes with real
   windows: covered by the self-test only.
+- A window that floated for lack of room coming back, dropping a window above, left or right of a tile, free
+  workspaces after a restart, and parked mode with any of the changes of 28 Dec 2026: covered by the self-test only.
 - The status block going away in Mission Control (`OverviewWatch`, now shared with the bar), and its menus on a
   short click by hand (`--post-drag` holds the button for a second, and the menu closed after the release).
 - The way back to a full-screen app's Space by focusing its window (`fullscreenWindows` in `Controller.goTo`): written after the owner's test above, not seen yet. Also not seen: the arrow presses across a single Space, and the fallback from the one to the other.

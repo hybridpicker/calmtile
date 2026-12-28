@@ -32,6 +32,16 @@ public final class DwindleTree {
             self.second = second
             self.axis = axis
         }
+
+        func copy() -> Node {
+            if let w = window { return Node(window: w) }
+            let c = Node(first: first!.copy(), second: second!.copy(), axis: axis)
+            c.ratio = ratio
+            c.pinned = pinned
+            c.first!.parent = c
+            c.second!.parent = c
+            return c
+        }
     }
 
     var root: Node?
@@ -109,6 +119,13 @@ public final class DwindleTree {
     /// False while no window is known to snap: the layout then runs once.
     public var hasGridFits: () -> Bool = { false }
 
+    /// The space of every split as it is laid out, minimum sizes included (grid snapping left out: a few points).
+    private func nodeRects(in rect: CGRect, gap: CGFloat) -> [ObjectIdentifier: CGRect] {
+        var rects = [ObjectIdentifier: CGRect]()
+        _ = layout(in: rect, gap: gap, slack: [:]) { rects[ObjectIdentifier($0)] = $1 }
+        return rects
+    }
+
     public func frames(in rect: CGRect, gap: CGFloat) -> [WindowID: CGRect] {
         let plain = layout(in: rect, gap: gap, slack: [:])
         guard hasGridFits() else { return plain }
@@ -120,7 +137,8 @@ public final class DwindleTree {
         return slack.isEmpty ? plain : layout(in: rect, gap: gap, slack: slack)
     }
 
-    private func layout(in rect: CGRect, gap: CGFloat, slack: [WindowID: CGSize]) -> [WindowID: CGRect] {
+    private func layout(in rect: CGRect, gap: CGFloat, slack: [WindowID: CGSize],
+                        split: ((Node, CGRect) -> Void)? = nil) -> [WindowID: CGRect] {
         var out = [WindowID: CGRect]()
         /// How much narrower and lower a subtree can be. Beside a neighbour without slack the neighbour takes it, so
         /// nothing is left to pass on along the split; across the split the one with the most slack decides, because
@@ -185,6 +203,7 @@ public final class DwindleTree {
                 return
             }
             guard let a = n.first, let b = n.second else { return }
+            split?(n, r)
             switch n.axis {
             case .horizontal:
                 var w1 = ((r.width - gap) * n.ratio).rounded()
@@ -242,7 +261,7 @@ public final class DwindleTree {
                 let freeW = rect.width - min(rect.width, m.width)
                 let freeH = rect.height - min(rect.height, m.height)
                 axis = freeW >= freeH ? .horizontal : .vertical
-            } else if let spot = roomierSpot(than: w, frames: frames, gap: gap, minTile: minTile), let l = leaf(of: spot.window) {
+            } else if let spot = roomierSpot(than: w, for: minSize(id), frames: frames, gap: gap, minTile: minTile), let l = leaf(of: spot.window) {
                 target = l
                 axis = spot.axis
             }
@@ -251,7 +270,8 @@ public final class DwindleTree {
     }
 
     /// Replace `target` by a split of it and `leaf`.
-    private func wrap(_ target: Node, with leaf: Node, axis: Axis, leafFirst: Bool = false) {
+    @discardableResult
+    private func wrap(_ target: Node, with leaf: Node, axis: Axis, leafFirst: Bool = false) -> Node {
         let oldParent = target.parent
         let split = Node(first: leafFirst ? leaf : target, second: leafFirst ? target : leaf, axis: axis)
         split.parent = oldParent
@@ -262,20 +282,22 @@ public final class DwindleTree {
         }
         target.parent = split
         leaf.parent = split
+        return split
     }
 
     /// Where a new window goes when halving `focused` along its longer side would leave a tile too small to use:
     /// `focused` split the other way, else the largest other tile with room for two. When no tile has room, the
     /// largest one is split, so tiles shrink evenly instead of the newest ones to slivers. Nil: split `focused` as usual.
-    private func roomierSpot(than focused: WindowID, frames: [WindowID: CGRect], gap: CGFloat, minTile: CGSize) -> (window: WindowID, axis: Axis)? {
+    /// `new` is the minimum size of the new window, as far as it is known.
+    private func roomierSpot(than focused: WindowID, for new: CGSize, frames: [WindowID: CGRect], gap: CGFloat, minTile: CGSize) -> (window: WindowID, axis: Axis)? {
         guard minTile.width > 0 || minTile.height > 0, let own = frames[focused] else { return nil }
         func longer(_ f: CGRect) -> Axis { return f.width >= f.height ? .horizontal : .vertical }
         func other(_ a: Axis) -> Axis { return a == .horizontal ? .vertical : .horizontal }
         func hasRoom(_ w: WindowID, _ f: CGRect, _ axis: Axis) -> Bool {
             let least = minSize(w)
             switch axis {
-            case .horizontal: return max(least.width, minTile.width) + gap + minTile.width <= f.width
-            case .vertical: return max(least.height, minTile.height) + gap + minTile.height <= f.height
+            case .horizontal: return max(least.width, minTile.width) + gap + max(new.width, minTile.width) <= f.width
+            case .vertical: return max(least.height, minTile.height) + gap + max(new.height, minTile.height) <= f.height
             }
         }
         if hasRoom(focused, own, longer(own)) { return nil }
@@ -358,6 +380,66 @@ public final class DwindleTree {
         lb.window = a
     }
 
+    /// Take `id` out and put it on the given side of `target`, each with half of the tile. The direction was chosen by
+    /// hand, so it stays when a neighbour closes. False, changing nothing, when it is there already or when the known
+    /// minimum sizes do not fit `rect` that way.
+    public func move(_ id: WindowID, beside target: WindowID, on side: Direction, in rect: CGRect, gap: CGFloat) -> Bool {
+        guard id != target, let start = root, let l = leaf(of: id), let t = leaf(of: target) else { return false }
+        let axis: Axis = (side == .left || side == .right) ? .horizontal : .vertical
+        let first = side == .left || side == .up
+        if let p = l.parent, p === t.parent, p.axis == axis, (p.first === l) == first { return false }
+        root = start.copy()
+        remove(id, in: rect, gap: gap)
+        guard let spot = leaf(of: target) else { root = start; return false }
+        wrap(spot, with: Node(window: id), axis: axis, leafFirst: first).pinned = true
+        let need = minimum(gap: gap)
+        guard need.width <= rect.width, need.height <= rect.height else { root = start; return false }
+        return true
+    }
+
+    /// The tree as it is written to a file.
+    var saved: SavedLayout.Tile? {
+        func save(_ n: Node) -> SavedLayout.Tile {
+            if let w = n.window { return .window(w) }
+            return .split(sideBySide: n.axis == .horizontal, ratio: n.ratio, byHand: n.pinned, first: save(n.first!), second: save(n.second!))
+        }
+        return root.map(save)
+    }
+
+    /// Insert `id` where it was in a saved tree: beside whatever of its former neighbours is here already. Windows come
+    /// back one by one and in any order; the result is the saved tree without those that are missing. False, changing
+    /// nothing, when none of them is here (but the first window always goes in).
+    func restore(_ id: WindowID, from saved: SavedLayout.Tile) -> Bool {
+        guard !contains(id), let path = saved.path(to: id) else { return false }
+        guard root != nil else { root = Node(window: id); return true }
+        for step in path {
+            let there = step.other.compactMap { leaf(of: $0) }
+            guard var spot = there.first else { continue }
+            func holds(_ n: Node, _ l: Node) -> Bool {   // l is n or below it
+                var c: Node? = l
+                while let x = c { if x === n { return true }; c = x.parent }
+                return false
+            }
+            while !there.allSatisfy({ holds(spot, $0) }), let up = spot.parent { spot = up }
+            let split = wrap(spot, with: Node(window: id), axis: step.sideBySide ? .horizontal : .vertical, leafFirst: step.first)
+            split.ratio = min(0.9, max(0.1, step.ratio))
+            split.pinned = step.byHand
+            return true
+        }
+        return false
+    }
+
+    /// Every divider back to the middle. Minimum sizes still count when the tiles are laid out.
+    public func balance() {
+        func walk(_ n: Node?) {
+            guard let n = n, n.window == nil else { return }
+            n.ratio = 0.5
+            walk(n.first)
+            walk(n.second)
+        }
+        walk(root)
+    }
+
     /// Flip the split that directly contains `id` (side by side <-> stacked).
     public func toggleSplit(of id: WindowID) {
         guard let p = leaf(of: id)?.parent else { return }
@@ -419,18 +501,9 @@ public final class DwindleTree {
     public func regroupToFit(in rect: CGRect, gap: CGFloat) -> Bool {
         let all = windows
         guard all.count > 2, all.count <= 12, let start = root else { return false }
-        func copy(_ n: Node) -> Node {
-            if let w = n.window { return Node(window: w) }
-            let c = Node(first: copy(n.first!), second: copy(n.second!), axis: n.axis)
-            c.ratio = n.ratio
-            c.pinned = n.pinned
-            c.first!.parent = c
-            c.second!.parent = c
-            return c
-        }
         var best: (root: Node, smallest: CGFloat)?
         for w in all {
-            root = copy(start)
+            root = start.copy()
             remove(w)
             var spots = [Node]()
             func collect(_ n: Node?) {
@@ -446,7 +519,7 @@ public final class DwindleTree {
                         let need = minimum(gap: gap)
                         if need.width <= rect.width, need.height <= rect.height {
                             let smallest = frames(in: rect, gap: gap).values.map { $0.width * $0.height }.min() ?? 0
-                            if smallest > (best?.smallest ?? -1) { best = (copy(root!), smallest) }
+                            if smallest > (best?.smallest ?? -1) { best = (root!.copy(), smallest) }
                         }
                         remove(w)
                     }
@@ -457,14 +530,33 @@ public final class DwindleTree {
         return best != nil
     }
 
+    /// Move the divider of `p` by `delta` (a share of its space), from where it is shown: a minimum size can hold it
+    /// back from where its ratio says, and moving the ratio alone left the next presses the other way without effect
+    /// until it had caught up. It stops where a minimum does.
+    private func move(_ p: Node, by delta: CGFloat, in rect: CGRect, gap: CGFloat) {
+        func within(_ x: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { return max(lo, min(x, hi)) }
+        guard let a = p.first, let b = p.second, let r = nodeRects(in: rect, gap: gap)[ObjectIdentifier(p)] else { return }
+        let ma = minimum(of: a, gap: gap), mb = minimum(of: b, gap: gap)
+        let side = p.axis == .horizontal
+        let extent = (side ? r.width : r.height) - gap
+        let least = side ? ma.width : ma.height, rest = side ? mb.width : mb.height
+        guard extent > 1, least + rest <= extent else {   // no room for both minimums: they hold nothing back
+            p.ratio = within(p.ratio + delta, 0.1, 0.9)
+            return
+        }
+        var lo = least / extent, hi = 1 - rest / extent
+        if a.window.map(isFixed) ?? false { hi = lo } else if b.window.map(isFixed) ?? false { lo = hi }   // nor do they grow
+        p.ratio = within(within(within(p.ratio, lo, hi) + delta, 0.1, 0.9), lo, hi)
+    }
+
     /// Move the nearest divider of the matching axis in `direction`.
-    public func moveDivider(of id: WindowID, direction: Direction, amount: CGFloat) {
+    public func moveDivider(of id: WindowID, direction: Direction, amount: CGFloat, in rect: CGRect, gap: CGFloat) {
         let want: Axis = (direction == .left || direction == .right) ? .horizontal : .vertical
         var n = leaf(of: id)
         while let cur = n, let p = cur.parent {
             if p.axis == want {
                 let sign: CGFloat = (direction == .right || direction == .down) ? 1 : -1
-                p.ratio = min(0.9, max(0.1, p.ratio + sign * amount))
+                move(p, by: sign * amount, in: rect, gap: gap)
                 return
             }
             n = p
@@ -472,11 +564,29 @@ public final class DwindleTree {
     }
 
     /// AeroSpace `resize smart`: grow or shrink `id` along its nearest split, whichever side it is on.
-    public func resizeSmart(of id: WindowID, grow: Bool, amount: CGFloat) {
+    public func resizeSmart(of id: WindowID, grow: Bool, amount: CGFloat, in rect: CGRect, gap: CGFloat) {
         guard let leaf = leaf(of: id), let p = leaf.parent else { return }
         let isFirst = p.first === leaf
         let sign: CGFloat = (grow == isFirst) ? 1 : -1
-        p.ratio = min(0.9, max(0.1, p.ratio + sign * amount))
+        move(p, by: sign * amount, in: rect, gap: gap)
+    }
+
+    /// The user pulled the edge of `id` on the given side by `delta` points (right and down are positive): the divider
+    /// on that side follows. An edge at the end of the workspace has none; false then.
+    public func moveEdge(of id: WindowID, _ side: Direction, by delta: CGFloat, in rect: CGRect, gap: CGFloat) -> Bool {
+        let axis: Axis = (side == .left || side == .right) ? .horizontal : .vertical
+        let first = side == .right || side == .down   // the window is on the first side of the divider at its right
+        var n = leaf(of: id)
+        while let cur = n, let p = cur.parent {
+            if p.axis == axis, (p.first === cur) == first, let r = nodeRects(in: rect, gap: gap)[ObjectIdentifier(p)] {
+                let extent = (axis == .horizontal ? r.width : r.height) - gap
+                guard extent > 1 else { return false }
+                move(p, by: delta / extent, in: rect, gap: gap)
+                return true
+            }
+            n = p
+        }
+        return false
     }
 
     private func plainHalves(of n: Node, in r: CGRect, gap: CGFloat) -> (CGRect, CGRect) {
@@ -505,6 +615,16 @@ public final class DwindleTree {
         return rects
     }
 
+    /// Dividers moved by the mouse resize that is going on.
+    private var dragged = [Node]()
+
+    /// The mouse resize is over: the dividers it moved stay where they are shown. Until then their ratios follow the
+    /// pointer past a minimum size, so the divider is under the pointer again when it comes back.
+    public func endDrag(in rect: CGRect, gap: CGFloat) {
+        for n in dragged { move(n, by: 0, in: rect, gap: gap) }
+        dragged = []
+    }
+
     /// Mouse resize: move the nearest horizontal and vertical dividers around `id` by pixels.
     /// `rect` and `gap` must match what `frames` was called with.
     public func dragDividers(of id: WindowID, dx: CGFloat, dy: CGFloat, in rect: CGRect, gap: CGFloat) {
@@ -517,7 +637,10 @@ public final class DwindleTree {
             while let p = n {
                 if p.axis == axis, let r = rects[ObjectIdentifier(p)] {
                     let extent = (axis == .horizontal ? r.width : r.height) - gap
-                    if extent > 1 { p.ratio = min(0.9, max(0.1, p.ratio + delta / extent)) }
+                    if extent > 1 {
+                        p.ratio = min(0.9, max(0.1, p.ratio + delta / extent))
+                        if !dragged.contains(where: { $0 === p }) { dragged.append(p) }
+                    }
                     break
                 }
                 n = p.parent

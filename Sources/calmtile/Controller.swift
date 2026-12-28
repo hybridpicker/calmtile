@@ -30,6 +30,11 @@ final class Controller {
     private var drag: Drag?
     /// A tiled window the user is dragging by its title bar (not with the mouse modifier).
     private var nativeDrag: WindowID?
+    /// A tiled window the user is resizing by its own edge, and where it was before.
+    private var nativeResize: (id: WindowID, from: CGRect)?
+    /// What each app's windows insisted on so far (`Memory.minimums`).
+    private var minimums = Memory.minimums()
+    private var savedLayout = SavedLayout()
     /// Set when the scratchpad was toggled while empty: the next window of `scratchpadApp` is captured.
     private var pendingScratch: Date?
     /// Mission Control is being driven to create a desktop: ticks and further workspace keys wait.
@@ -183,6 +188,9 @@ final class Controller {
         RunLoop.main.add(ot, forMode: .common)
         overviewTimer = ot
         setTickInterval(Controller.activeInterval)
+        savedLayout = Memory.layout()
+        engine.restore(savedLayout)
+        if !savedLayout.windows.isEmpty { Log.write("restoring the arrangement of \(savedLayout.windows.count) windows") }
         tick()
         // After the first tick, so the windows are tiled while the alert waits for a click.
         let problems = startProblems
@@ -349,7 +357,7 @@ final class Controller {
         let frame = currentFrame(w.id, w)
         appearedAt[w.id] = frame
         engine.windowAppeared(w.id, floating: float, frame: float ? frame : nil, workspace: desktop,
-                              fixedSize: fixed && !float ? frame?.size : nil)
+                              fixedSize: fixed && !float ? frame?.size : nil, minSize: minimums.guess(w.bundleID, opened: frame?.size))
         if let t = pendingScratch {
             if Date().timeIntervalSince(t) > 5 {
                 pendingScratch = nil
@@ -382,9 +390,9 @@ final class Controller {
     /// Any other window is left alone until then, as it may be a dialog.
     private func windowCreatedBusy(_ element: AXUIElement, pid: pid_t) {
         guard var o = opening[pid] else { expectWindow(of: pid, for: 1); return }
-        guard o.asked, !o.placed, pendingScratch == nil, let tile = engine.nextTile(),
+        guard o.asked, !o.placed, pendingScratch == nil,
               let app = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
-              !config.floatApps.contains(app) else { return }
+              !config.floatApps.contains(app), let tile = engine.nextTile(minSize: minimums.guess(app)) else { return }
         o.placed = true
         opening[pid] = o
         Windows.sendFrame(element, tile)
@@ -700,10 +708,11 @@ final class Controller {
         updateBackdrop()
         updateBar()
         updateStatus()
+        if drag == nil { saveLayout() }
         // Nothing happened: no notification, the same windows, nothing placed, no button held. After a few seconds
         // of that, tick once a second until something does.
         let changed = notified || tickChanged || Set(known.keys) != knownBefore || focusedBefore != engine.focused
-            || NSEvent.pressedMouseButtons != 0 || drag != nil || nativeDrag != nil
+            || NSEvent.pressedMouseButtons != 0 || drag != nil || nativeDrag != nil || nativeResize != nil
         tickChanged = false
         if changed { wake() } else {
             quietTicks += 1
@@ -804,25 +813,56 @@ final class Controller {
         }
     }
 
-    /// A tiled window pulled by its title bar follows the pointer; on release it swaps with the tile under
-    /// the pointer, or snaps back to its own tile.
+    /// The arrangement goes to a file whenever it changed, so the next start finds it even after a crash.
+    private func saveLayout() {
+        let now = engine.layout()
+        guard now != savedLayout else { return }
+        savedLayout = now
+        Memory.save(now)
+    }
+
+    /// The pointer in Accessibility coordinates (origin top-left of the main display).
+    private var pointer: CGPoint {
+        let mouse = NSEvent.mouseLocation
+        return CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.height ?? 0) - mouse.y)
+    }
+
+    /// Is the pointer at an edge of `now` that is not where it was in `rest`? Only then is the user resizing the window;
+    /// an app that changes its size by itself while a button is held (a click that opens a sidebar) is not.
+    private func pulledByEdge(_ now: CGRect, from rest: CGRect) -> Bool {
+        let p = pointer, reach: CGFloat = 24   // the window lags behind the pointer a little
+        guard now.insetBy(dx: -reach, dy: -reach).contains(p) else { return false }
+        return (abs(now.minX - rest.minX) > 3 && abs(p.x - now.minX) <= reach)
+            || (abs(now.maxX - rest.maxX) > 3 && abs(p.x - now.maxX) <= reach)
+            || (abs(now.minY - rest.minY) > 3 && abs(p.y - now.minY) <= reach)
+            || (abs(now.maxY - rest.maxY) > 3 && abs(p.y - now.maxY) <= reach)
+    }
+
+    /// A tiled window pulled by its title bar follows the pointer; on release it goes where it was dropped
+    /// (`Engine.drop`), or snaps back to its own tile. One pulled by an edge keeps the new size on release: the
+    /// dividers there move along.
     private func trackNativeDrag() {
         let down = NSEvent.pressedMouseButtons & 1 != 0
         if down {
-            guard nativeDrag == nil, drag == nil, let id = engine.focused, !engine.isFloating(id), let w = known[id],
+            guard nativeDrag == nil, nativeResize == nil, drag == nil, let id = engine.focused, !engine.isFloating(id), let w = known[id],
                   case .frame(let want)? = applied[id], let actual = currentFrame(id, w) else { return }
             let rest = settled[id] ?? want
             let moved = hypot(actual.minX - rest.minX, actual.minY - rest.minY) > 8
             let sameSize = abs(actual.width - rest.width) <= 3 && abs(actual.height - rest.height) <= 3
             if moved && sameSize { nativeDrag = id }
+            if !sameSize, engine.currentFullscreen != id, pulledByEdge(actual, from: rest) { nativeResize = (id, rest) }
+        } else if let r = nativeResize {
+            nativeResize = nil
+            // Read from the app: the tick's snapshot may be from before the release.
+            if let w = known[r.id], let now = Windows.frame(of: w.element) {
+                let follows = engine.resized(r.id, from: r.from, to: now)
+                Log.write("edge resize released\(follows ? "" : ": no divider there")")
+            }
+            applied = [:]
+            retries[r.id] = 0
         } else if let id = nativeDrag {
             nativeDrag = nil
-            let mouse = NSEvent.mouseLocation
-            let height = NSScreen.screens.first?.frame.height ?? 0
-            let p = CGPoint(x: mouse.x, y: height - mouse.y)
-            if let target = engine.tiledFrames().first(where: { $0.key != id && $0.value.contains(p) })?.key {
-                engine.swapWindows(id, target)
-            }
+            engine.drop(id, at: pointer)
             applied[id] = nil
             retries[id] = 0
             Log.write("title-bar drag released")
@@ -940,7 +980,7 @@ final class Controller {
         guard let id = engine.focused, let w = known[id] else { hideBorder(); return }
         if config.borderFlash > 0, borderShownFor != id { hideBorder(); return }
         if case .hidden? = applied[id] { hideBorder(); return }
-        if nativeDrag == id { hideBorder(); return }   // a tick behind the window, and it has no tile right now
+        if nativeDrag == id || nativeResize?.id == id { hideBorder(); return }   // a tick behind the window, and it has no tile right now
         if config.useSpaces {
             // Desktops mode: the window's frame can still be read while it sits on another desktop; no outline then.
             // While the Dock animates a switch the window server still reports the old desktop, so the new window's
@@ -987,7 +1027,7 @@ final class Controller {
                 if home != engine.currentWorkspace { continue }       // lives on another desktop
             }
             if let d = drag, d.id == id, !d.resize || d.floating { continue }   // the user is placing it by hand
-            if nativeDrag == id { continue }
+            if nativeDrag == id || nativeResize?.id == id { continue }
             // Where the window is, as far as this placement is concerned: the window server's snapshot first (cheap),
             // and when that disagrees, what Accessibility says. The snapshot can be taken while a desktop switch still
             // slides the windows: Terminal's read (3, 28, 1430, 858) against its real (0, 26, 1436, 862), and every
@@ -1069,6 +1109,11 @@ final class Controller {
             serverFrames[id] = nil   // moved just now: the snapshot no longer says where it is
             tickChanged = true
             if case .frame = placement { settled[id] = Windows.frame(of: w.element) } else { settled[id] = nil }
+            if case .frame(let want) = placement, !engine.isFloating(id), engine.fixedSize(of: id) == nil, let got = settled[id],
+               let area = monitors.first(where: { $0.frame.intersects(want) })?.frame.size,
+               minimums.note(w.bundleID, want: want.size, got: got.size, area: area) {
+                Memory.save(minimums)
+            }
             // A minimum size larger than the tile would overlap the neighbours: tell the engine, which
             // makes room for it (or floats the window when the workspace cannot hold it).
             if case .frame(let want) = placement, !engine.isFloating(id), engine.tiledFrames().count > 1,
@@ -1207,6 +1252,7 @@ final class Controller {
         act("Toggle floating", .toggleFloat)
         act("Toggle fullscreen", .toggleFullscreen)
         act("Flip split", .toggleSplit)
+        act("Balance tiles", .balance)
         act("Close window", .close)
         act("Reload config", .reload)
         act("Pause / resume tiling", .togglePause)
@@ -1290,10 +1336,7 @@ final class Controller {
                         applied[d.id] = .frame(f)
                     }
                 } else {
-                    if !d.resize,
-                       let target = engine.tiledFrames().first(where: { $0.key != d.id && $0.value.contains(p) })?.key {
-                        engine.swapWindows(d.id, target)
-                    }
+                    if d.resize { engine.endResize() } else { engine.drop(d.id, at: p) }
                     applied[d.id] = nil
                     applyPlan()
                 }
@@ -1577,6 +1620,10 @@ final class Controller {
             updateBorder()
         case .toggleSplit:
             engine.toggleSplit()
+            applyPlan()
+            updateBorder()
+        case .balance:
+            engine.balance()
             applyPlan()
             updateBorder()
         case .close:

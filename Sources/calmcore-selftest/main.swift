@@ -599,6 +599,226 @@ do {
           "and every one of them gets its minimum")
 }
 
+// 1440 x 900 without gaps in desktops mode, as on a MacBook
+func desktopEngine() -> Engine {
+    let e = Engine(monitors: [Monitor(id: 0, frame: CGRect(x: 0, y: 0, width: 1440, height: 900))])
+    e.gap = 0
+    e.outerGap = 0
+    e.allowOverflow = false
+    return e
+}
+
+/// What the controller does: place, measure, report, until nobody is larger than its tile. The number of new layouts.
+func settle(_ e: Engine, _ mins: [WindowID: CGSize]) -> Int {
+    var rounds = 0
+    while rounds < 40, e.tiledFrames().count > 1 {
+        let changed = e.tiledFrames().sorted { $0.key < $1.key }.contains { id, f in
+            guard let m = mins[id], f.width + 8 < m.width || f.height + 8 < m.height else { return false }
+            return e.noteMinSize(id, want: f.size, got: CGSize(width: max(f.width, m.width), height: max(f.height, m.height)))
+        }
+        if !changed { break }
+        rounds += 1
+    }
+    return rounds
+}
+
+// minimum sizes known from other windows of the app: the tile is right the first time
+do {
+    var known = AppMinimums()
+    let area = CGSize(width: 1440, height: 900), small = CGSize(width: 360, height: 900)
+    check(known.guess("a") == nil, "nothing is known about an app at first")
+    check(known.note("a", want: small, got: CGSize(width: 900, height: 900), area: area), "a minimum width is news")
+    check(!known.note("a", want: small, got: CGSize(width: 900, height: 900), area: area), "the same one again is not")
+    check(!known.note("a", want: small, got: CGSize(width: 1000, height: 900), area: area), "a larger window of the app does not raise it")
+    check(known.note("a", want: small, got: CGSize(width: 800, height: 900), area: area) && known.guess("a") == CGSize(width: 800, height: 0),
+          "a smaller one lowers it, the height stays unknown")
+    check(!known.note("b", want: small, got: CGSize(width: 1440, height: 900), area: area), "a window that did not shrink at all says nothing")
+    check(known.guess("a", opened: CGSize(width: 500, height: 400)) == CGSize(width: 500, height: 0), "a window that opens smaller needs no more")
+    check((try? JSONDecoder().decode(AppMinimums.self, from: JSONEncoder().encode(known))) == known, "minimums survive the file")
+
+    let e = desktopEngine()
+    e.windowAppeared(1, floating: false)
+    let next = e.nextTile(minSize: CGSize(width: 900, height: 0))
+    e.windowAppeared(2, floating: false, minSize: CGSize(width: 900, height: 0))
+    check(frame(e.plan()[2]) == CGRect(x: 540, y: 0, width: 900, height: 900), "a window of a known app gets its minimum at once")
+    check(next == frame(e.plan()[2]), "nextTile knows it too")
+    check(settle(e, [2: CGSize(width: 900, height: 600)]) == 0, "nothing moves after measuring it")
+
+    // the others make room before the window is drawn: 1 over (2 | 3) instead of 1 | (2 over 3)
+    let r = desktopEngine()
+    let mins: [WindowID: CGSize] = [1: CGSize(width: 1000, height: 400), 2: CGSize(width: 600, height: 400), 3: CGSize(width: 600, height: 400)]
+    for id in 1...3 { r.windowAppeared(WindowID(id), floating: false, minSize: mins[WindowID(id)]) }
+    check(settle(r, mins) == 0 && r.tiledFrames().count == 3, "known minimums that need another arrangement get it at once")
+    check(r.tiledFrames().allSatisfy { $0.value.width >= mins[$0.key]!.width && $0.value.height >= 400 }, "and all of them fit")
+
+    // a guess that is too large neither floats a window nor sends it away
+    let g = desktopEngine()
+    g.windowAppeared(1, floating: false, minSize: CGSize(width: 1300, height: 800))
+    g.windowAppeared(2, floating: false, minSize: CGSize(width: 1300, height: 800))
+    let before = g.plan()
+    _ = g.nextTile(minSize: CGSize(width: 1300, height: 800))
+    check(g.plan() == before, "asking for the next tile keeps what is known")
+    check(!g.isFloating(1) && !g.isFloating(2) && g.tiledFrames().values.allSatisfy { $0.size == CGSize(width: 720, height: 900) },
+          "guesses that do not fit are dropped, the windows share the desktop")
+    let parked = makeEngine()
+    parked.windowAppeared(1, floating: false, minSize: CGSize(width: 1300, height: 0))
+    parked.windowAppeared(2, floating: false, minSize: CGSize(width: 1300, height: 0))
+    check(parked.workspaceOf(2) == 1, "parked mode: a guess does not send a window to another workspace")
+}
+
+// a window floating for lack of room comes back as soon as there is room, not only when one other is left
+do {
+    let mins: [WindowID: CGSize] = [1: CGSize(width: 1000, height: 500), 2: CGSize(width: 700, height: 390),
+                                    3: CGSize(width: 700, height: 390), 4: CGSize(width: 700, height: 390)]
+    let e = desktopEngine()
+    for id in 1...4 { e.windowAppeared(WindowID(id), floating: false); _ = settle(e, mins) }
+    check(e.isFloating(1) && e.tiledFrames().count == 3, "four windows that do not fit: the largest floats")
+    e.windowGone(2)
+    check(!e.isFloating(1) && settle(e, mins) == 0, "with one closed the other three share the desktop")
+    check(e.tiledFrames().allSatisfy { $0.value.width >= mins[$0.key]!.width && $0.value.height >= mins[$0.key]!.height }, "each at its minimum or more")
+    let f = desktopEngine()
+    for id in 1...4 { f.windowAppeared(WindowID(id), floating: false); _ = settle(f, mins) }
+    f.setFocused(3)
+    f.toggleFloating()
+    check(f.isFloating(3) && !f.isFloating(1), "floating another one by hand makes room as well")
+}
+
+// resizing stops at a minimum and comes back at once
+do {
+    let e = desktopEngine()
+    e.windowAppeared(1, floating: false)
+    e.windowAppeared(2, floating: false)
+    e.noteMinSize(2, want: CGSize(width: 300, height: 900), got: CGSize(width: 700, height: 900))
+    e.setFocused(1)
+    for _ in 0..<8 { e.resize(.right) }
+    check(e.tiledFrames()[1]?.width == 740, "the divider stops at the neighbour's minimum")
+    e.resize(.left)
+    check(e.tiledFrames()[1]?.width == 668, "the first press back moves it")
+    for _ in 0..<8 { e.resizeSmart(grow: true) }
+    e.resizeSmart(grow: false)
+    check(e.tiledFrames()[1]?.width == 668, "grow and shrink as well")
+    // by mouse the divider waits for the pointer, and after the release it is where it is shown
+    e.resizeBy(dx: 300, dy: 0)
+    check(e.tiledFrames()[1]?.width == 740, "dragged past the minimum it stops there")
+    e.resizeBy(dx: -100, dy: 0)
+    check(e.tiledFrames()[1]?.width == 740, "the pointer is still past it")
+    e.endResize()
+    e.resizeBy(dx: -40, dy: 0)
+    check(e.tiledFrames()[1]?.width == 700, "after the release the next drag starts from what is shown")
+
+    // a window resized by its own edges: the divider at that edge follows, whichever side the window is on
+    let r = desktopEngine()
+    for id in 1...3 { r.windowAppeared(WindowID(id), floating: false) }   // 1 | (2 over 3)
+    let f3 = r.tiledFrames()[3]!
+    check(r.resized(3, from: f3, to: CGRect(x: 620, y: 350, width: 820, height: 550)), "a corner moves two dividers")
+    check(r.tiledFrames()[3] == CGRect(x: 620, y: 350, width: 820, height: 550), "and the window keeps the size it was given")
+    check(r.tiledFrames()[1]?.width == 620 && r.tiledFrames()[2] == CGRect(x: 620, y: 0, width: 820, height: 350), "its neighbours take the rest")
+    let same = r.plan()
+    check(!r.resized(3, from: r.tiledFrames()[3]!, to: CGRect(x: 620, y: 350, width: 700, height: 550)) && r.plan() == same,
+          "an edge at the end of the screen has no divider")
+
+    r.balance()
+    check(r.tiledFrames()[1]?.size == CGSize(width: 720, height: 900) && r.tiledFrames()[3]?.size == CGSize(width: 720, height: 450), "balance puts every divider back to the middle")
+}
+
+// dropping a window on another tile: beside it near an edge, in its place in the middle
+do {
+    func three() -> Engine {
+        let e = desktopEngine()
+        for id in 1...3 { e.windowAppeared(WindowID(id), floating: false) }   // 1 | (2 over 3)
+        return e
+    }
+    let e = three()
+    check(e.drop(3, at: CGPoint(x: 360, y: 850)), "dropped on 1, near its lower edge")
+    check(e.tiledFrames()[3] == CGRect(x: 0, y: 450, width: 720, height: 450) && e.tiledFrames()[1] == CGRect(x: 0, y: 0, width: 720, height: 450), "it goes below it")
+    check(e.tiledFrames()[2] == CGRect(x: 720, y: 0, width: 720, height: 900), "the tile it left goes to its neighbour")
+    e.windowGone(2)
+    check(e.tiledFrames()[3] == CGRect(x: 0, y: 450, width: 1440, height: 450), "a side chosen by hand stays when a neighbour closes")
+    let m = three()
+    m.drop(3, at: CGPoint(x: 360, y: 450))
+    check(m.tiledFrames()[3] == CGRect(x: 0, y: 0, width: 720, height: 900) && m.tiledFrames()[1] == CGRect(x: 720, y: 450, width: 720, height: 450), "in the middle the two swap")
+    let two = desktopEngine()
+    two.windowAppeared(1, floating: false)
+    two.windowAppeared(2, floating: false)
+    two.drop(1, at: CGPoint(x: 760, y: 450))
+    check(two.tiledFrames()[1]?.minX == 720, "dropped on the side it is on already, it swaps")
+    two.drop(1, at: CGPoint(x: 20, y: 450))
+    check(two.tiledFrames()[1] == CGRect(x: 0, y: 0, width: 720, height: 900), "and goes to the far side of the other one")
+    let n = three(), before = n.plan()
+    check(!n.drop(3, at: CGPoint(x: 1000, y: 700)) && n.plan() == before, "dropped on its own tile nothing changes")
+    let t = desktopEngine()
+    t.windowAppeared(1, floating: false, minSize: CGSize(width: 600, height: 600))
+    t.windowAppeared(2, floating: false, minSize: CGSize(width: 600, height: 600))
+    t.drop(1, at: CGPoint(x: 1080, y: 20))
+    check(t.tiledFrames()[1] == CGRect(x: 720, y: 0, width: 720, height: 900), "no room above it: they swap instead")
+}
+
+// a restart: every window finds its place again, in whatever order they appear
+do {
+    let e = desktopEngine()
+    for id in 1...5 { e.windowAppeared(WindowID(id), floating: false) }
+    e.setFocused(2)
+    e.resize(.right)
+    e.toggleSplit()
+    e.setFocused(4)
+    e.toggleFloating()
+    e.noteFloatFrame(4, CGRect(x: 50, y: 60, width: 500, height: 400))
+    e.windowAppeared(6, floating: false, workspace: 3)
+    e.windowAppeared(7, floating: false, workspace: 3)
+    let plan = e.plan()
+    let data = try! JSONEncoder().encode(e.layout())
+    let saved = try! JSONDecoder().decode(SavedLayout.self, from: data)
+    check(saved == e.layout(), "the arrangement survives the file")
+    for order in [[1, 2, 3, 4, 5], [5, 4, 3, 2, 1], [3, 5, 1, 4, 2]] {
+        let n = desktopEngine()
+        n.restore(saved)
+        for id in order { n.windowAppeared(WindowID(id), floating: false, workspace: 1) }
+        check((1...5).allSatisfy { n.plan()[WindowID($0)] == plan[WindowID($0)] }, "windows appearing as \(order) are where they were")
+        check(n.isFloating(4), "a window floated by hand floats again")
+        check(n.layout().workspaces[3] == saved.workspaces[3], "a desktop not seen yet keeps its arrangement for the next restart")
+        n.windowAppeared(7, floating: false, workspace: 3)
+        n.windowAppeared(6, floating: false, workspace: 3)
+        n.switchWorkspace(3)
+        check(n.tiledFrames()[6]?.minX == 0 && n.tiledFrames()[7]?.minX == 720, "and gets it when it is shown")
+    }
+    // one of them is gone, a new one is there already
+    let n = desktopEngine()
+    n.restore(saved.keeping { $0 != 3 })
+    n.windowAppeared(9, floating: false, workspace: 1)
+    for id in [1, 2, 4, 5] { n.windowAppeared(WindowID(id), floating: false, workspace: 1) }
+    check(Set(n.windows(in: 1)) == [1, 2, 4, 5, 9] && n.windows(in: 1).count == 5, "nobody is lost or there twice")
+    let tiles = Array(n.tiledFrames().values)
+    check(tiles.count == 4 && !tiles.enumerated().contains { i, a in tiles.dropFirst(i + 1).contains { a.intersects($0) } }, "and no tiles overlap")
+    // closed and opened again (or hidden and shown): an ordinary window from then on
+    n.windowGone(5)
+    n.setFocused(9)
+    let next = n.nextTile()
+    n.windowAppeared(5, floating: false, workspace: 1)
+    check(frame(n.plan()[5]) == next, "a window is put back once only")
+    // the rules may have changed since: they decide about floating
+    let ruled = desktopEngine()
+    ruled.restore(saved)
+    ruled.windowAppeared(1, floating: true, frame: CGRect(x: 10, y: 10, width: 300, height: 300), workspace: 1)
+    check(ruled.isFloating(1), "a window that a rule floats now is not tiled again")
+    check(ruled.layout().workspaces[1]?.windows.contains(1) == false, "and is left to the rules at the next start as well")
+    // moved to another desktop meanwhile
+    let moved = desktopEngine()
+    moved.restore(saved)
+    moved.windowAppeared(1, floating: false, workspace: 2)
+    check(moved.workspaceOf(1) == 2, "a window that is on another desktop now stays there")
+
+    let parked = makeEngine()
+    parked.windowAppeared(1, floating: false)
+    parked.moveFocused(toWorkspace: 4)
+    parked.windowAppeared(2, floating: false)
+    parked.switchWorkspace(4)
+    let again = makeEngine()
+    again.restore(parked.layout())
+    again.windowAppeared(1, floating: false)
+    again.windowAppeared(2, floating: false)
+    check(again.workspaceOf(1) == 4 && again.workspaceOf(2) == 1 && again.currentWorkspace == 4, "parked mode: windows and view return to their workspaces")
+}
+
 // random minimums while windows open and close: nobody is lost, tiles never overlap and every minimum is honoured
 do {
     var seed: UInt64 = 0xca1f
@@ -616,7 +836,9 @@ do {
         for _ in 0..<25 {
             if mins.count < 6, rnd(5) < 3 || mins.isEmpty {
                 mins[next] = CGSize(width: 200 + rnd(6) * 100, height: 150 + rnd(5) * 80)
-                e.windowAppeared(next, floating: false)
+                let m = mins[next]!   // what is known about the app: nothing, the truth, or too much
+                let guess = [nil, m, CGSize(width: m.width + 300, height: m.height + 200)][rnd(3)]
+                e.windowAppeared(next, floating: false, minSize: guess)
                 next += 1
             } else {
                 let gone = mins.keys.sorted()[rnd(mins.count)]

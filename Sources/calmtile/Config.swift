@@ -38,6 +38,7 @@ enum Action {
     case toggleWorkspaceFree
     case toggleFullscreen
     case toggleSplit
+    case balance
     case close
     case backAndForth
     case moveWorkspaceToMonitor
@@ -68,6 +69,7 @@ enum Action {
         case "toggle-workspace-float": return .toggleWorkspaceFree
         case "toggle-fullscreen": return .toggleFullscreen
         case "toggle-split": return .toggleSplit
+        case "balance": return .balance
         case "close": return .close
         case "back-and-forth": return .backAndForth
         case "move-workspace-to-monitor": return .moveWorkspaceToMonitor
@@ -264,6 +266,7 @@ struct Config {
         b["ctrl-alt-t"] = "toggle-float"
         b["ctrl-cmd-l"] = "toggle-workspace-float"   // Omarchy 4.5: Super+L, a floating workspace
         b["ctrl-alt-s"] = "toggle-split"
+        b["ctrl-alt-b"] = "balance"
         b["ctrl-alt-w"] = "close"
         b["ctrl-alt-tab"] = "back-and-forth"
         b["ctrl-alt-r"] = "reload"

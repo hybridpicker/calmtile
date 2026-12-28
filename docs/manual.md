@@ -75,6 +75,9 @@ Default bindings. Every one of them can be changed or removed in the config (sec
 | `⌃⌥⌘←↑↓→` | move the nearest divider in that direction by 5 % | `⌃⌥⌘→` moves the divider right: the left window grows |
 | `⌥-` / `⌥=` | shrink / grow the focused window along its split | |
 | `⌃⌥S`, `⌥J` | flip the split that holds the focused window | side by side becomes stacked and back |
+| `⌃⌥B` | balance: every divider of this workspace back to the middle | after resizing, both halves are equal again |
+
+A divider stops where a neighbour cannot get any smaller, and the first press the other way moves it back.
 
 `⌘`-arrows and `⌥`-arrows are handed back to the app when there is no neighbour in that direction, so
 `⌘←` still jumps to the start of the line in a text field at the left edge.
@@ -106,13 +109,18 @@ Default bindings. Every one of them can be changed or removed in the config (sec
 
 Hold `⌘⌥` (`"mouseModifier"`):
 
-- **left drag** moves a window. A tiled window follows the pointer and swaps places with the tile it is
-  dropped on; a floating window stays where you drop it.
+- **left drag** moves a window. A tiled window follows the pointer. Dropped on the middle of another tile, the
+  two swap places; dropped near an edge of it (the outer quarter), it goes beside, above or below that tile,
+  each with half of the space. A side chosen this way stays when a neighbour closes. Where it cannot go there (it is
+  on that side already, or the apps' minimum sizes do not fit), the two swap. A floating window stays where you
+  drop it.
 - **right drag** resizes: the dividers around a tiled window follow the pointer, a floating window grows
   from its top-left corner.
 
-Without the modifier, a tiled window dragged by its title bar swaps with the tile it is dropped on or snaps
-back; resizing a tiled window by its edge snaps back.
+Without the modifier, a tiled window dragged by its title bar goes where it is dropped in the same way, or snaps
+back when that is no other tile. Pull a tiled window by its edge or corner and it keeps the new size: on release the
+dividers there follow and the neighbours take the rest. An edge at the end of the screen snaps back, and so does a pull
+that is over within a quarter of a second.
 
 ### Why these keys
 
@@ -169,6 +177,12 @@ better place: the focused window split the other way, else the largest other til
 on a 1440 pt wide display so make a two by two grid instead of two 360 pt slivers. When no tile has room, the
 largest one is split, so the tiles shrink evenly. With both keys at 0 the focused window is always split.
 
+**After a restart of calmtile.** Tiles, divider positions, windows you floated yourself and free workspaces come
+back as they were, for every window that is still open; in parked mode windows also return to their workspaces.
+calmtile keeps this in `~/.config/calmtile/layout.json` (window and process numbers and sizes, no titles or app names).
+Windows that a rule floats (section 7) are left to the rules. After a restart of the Mac or a new login the windows
+are new ones, so they are arranged afresh. Delete the file while calmtile is not running to start afresh.
+
 **Focus after a switch.** The window you used last on that workspace is focused. When the focused window
 closes, focus returns to the last used window of the workspace, not to whatever macOS raises.
 
@@ -180,7 +194,7 @@ matches, applications you start more often from the launcher come first (counted
 `~/.config/calmtile/launcher-usage.json`). Candidates: every open window (listed as "App – title", jumping there switches workspace),
 every installed application (`/Applications`, `/System/Applications`, their `Utilities`,
 `/System/Library/CoreServices`, `~/Applications`; a running app is activated, its windows stay where they
-are, so pick the window entry to jump there), and calmtile actions: workspaces, move to workspace, float, fullscreen, flip split, close, scratchpad,
+are, so pick the window entry to jump there), and calmtile actions: workspaces, move to workspace, float, fullscreen, flip split, balance tiles, close, scratchpad,
 reload, pause, themes, quit. `↑↓` or `Tab` select, `Return` runs, `Esc` or a click elsewhere closes.
 
 Applications appear in the language of your system settings, as far as the app has a translation of its name
@@ -238,7 +252,11 @@ lists scratchpad windows; clicking one shows it.
   put one window beside another tile or group of tiles; only when nothing fits, two windows stay side by side without overlapping: the one asking for the largest share of the
   desktop on the left, the other past the right screen edge. With three or more, the one asking for the largest
   share floats where its app had put it. When no workspace has room in parked mode, the window itself floats. A window
-  that floated for lack of room tiles again as soon as two windows are left; one floated by hand stays floating until `⌃⌥T`.
+  that floated for lack of room tiles again as soon as the others leave enough, at the latest when two windows are
+  left; one floated by hand stays floating until `⌃⌥T`.
+  The smallest size each app insisted on is kept in `~/.config/calmtile/min-sizes.json` (bundle ids and sizes), so its
+  next window gets a tile it fits at once instead of being moved after it was measured. It is only a guess for the
+  new window: it never makes one float or leave the workspace. Delete the file while calmtile is not running to forget it.
 - **Windows that snap to a grid.** Terminal takes whole character cells, so it comes out a few points off its
   tile. calmtile trims it back into the tile and remembers what it took for that tile size; the neighbours
   take the rest, and the window moves up to the screen edge, so no strip of desktop shows. When a tile changes
@@ -302,7 +320,7 @@ equal comma period slash semicolon quote backslash backtick leftbracket rightbra
 ANSI positions, so a binding means the same key on every layout. A bare key without modifier is never bound.
 
 Actions: `workspace N`, `move-to-workspace N`, `focus <left|right|up|down>`, `swap <dir>`, `resize <dir>`,
-`resize-grow`, `resize-shrink`, `toggle-float`, `toggle-workspace-float`, `toggle-fullscreen`, `toggle-split`,
+`resize-grow`, `resize-shrink`, `toggle-float`, `toggle-workspace-float`, `toggle-fullscreen`, `toggle-split`, `balance`,
 `close`, `back-and-forth`, `move-workspace-to-monitor`, `scratchpad`, `move-to-scratchpad`, `launcher`,
 `app-launcher`, `theme <name>`, `theme-next`, `reload`, `pause`, `open <App name>`, `new-window <App name>`.
 

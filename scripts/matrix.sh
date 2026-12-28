@@ -16,7 +16,7 @@ pgrep -f calmtile.app/Contents/MacOS >/dev/null || { echo "calmtile is not runni
 ACTIONS=(
   "focus left" "focus right" "focus up" "focus down"
   "swap left" "swap right" "resize left" "resize right" "resize-grow" "resize-shrink"
-  "toggle-split" "toggle-float" "toggle-float" "toggle-fullscreen" "toggle-fullscreen"
+  "toggle-split" "balance" "toggle-float" "toggle-float" "toggle-fullscreen" "toggle-fullscreen"
   "move-to-scratchpad" "scratchpad" "scratchpad" "scratchpad" "move-to-scratchpad" "toggle-float"
   "back-and-forth" "back-and-forth" "reload"
 )

@@ -8,6 +8,19 @@
 - Closing a window turns the splits that get its space along their longer side again, as Hyprland does: two
   stacked windows go side by side instead of staying as two flat strips. Splits flipped by hand stay, and nothing
   turns when the learned minimum sizes would not fit.
+- calmtile remembers the smallest size each app accepts (`~/.config/calmtile/min-sizes.json`): its next window gets a
+  tile it fits at once, and the others make room before it is drawn. Before, every new window was measured in a tile
+  that was too small and then moved.
+- Desktops mode: a window that floats for lack of room tiles again as soon as the others leave enough, not only when
+  two windows are left.
+- Resizing by key stops where a neighbour cannot get smaller, and the first press the other way moves the divider.
+  Before, presses against that limit were counted and had to be undone one by one.
+- Pull a tiled window by its edge or corner and it keeps the new size; the neighbours take the rest. It used to snap back.
+- Drop a tiled window near an edge of another tile and it goes beside, above or below it; in the middle the two swap
+  as before.
+- The arrangement survives a restart of calmtile (`~/.config/calmtile/layout.json`): tiles, divider positions, windows
+  floated by hand and free workspaces, in parked mode also which workspace a window is on.
+- New `⌃⌥B` (`balance`): every divider of the workspace back to the middle.
 - Desktops mode: when flipping splits cannot hold every minimum size, calmtile regroups the windows before it lets
   one float.
 - New `"systemStatus": ["cpu", "memory", "disk"]` (default: empty): the status block also shows how busy the Mac is,

@@ -71,6 +71,7 @@ tool at a time. [First steps](docs/first-steps.md) walks through the first ten m
 | `⌘←↑↓→` or `⌃⌥←↑↓→` | focus the neighbour |
 | `⌃⌥⇧←↑↓→` | swap with the neighbour |
 | `⌃⌥F` / `⌃⌥T` / `⌃⌥S` | fullscreen / float / flip split |
+| `⌃⌥B` | balance: all dividers back to the middle |
 | `⌃⌥W` | close the window |
 | `⌘Return` | open a new Terminal window |
 | `⌘Space` / `⌃⌥Space` | applications / windows, apps, actions, themes |
@@ -116,7 +117,8 @@ accept a one-person project.
 - A window that snaps to its own grid (Terminal: whole character cells) takes a little less than its tile, and
   its neighbours take the rest. With no neighbour on that side to take it, or one that snaps as well, a strip
   narrower than one character cell stays.
-- Resizing a tiled window by its edge snaps back; use the mouse modifier and right drag.
+- A tiled window resized by its edge moves its neighbours only on release; with the mouse modifier and right drag
+  they follow along.
 - macOS native fullscreen is switched off for managed windows (`exitFullscreen`): the window leaves it again
   at once. Apps in `fullscreenApps` (Claude Desktop, browsers, video players) keep it; with real desktops the
   key of the workspace they were on leads back to them. The window buttons themselves cannot be hidden.
@@ -142,6 +144,7 @@ every window. What calmtile does with them, so that you can check it in the code
   for them). The only programs it starts are `/usr/bin/open` (for `open <App>` bindings and the login item)
   and `/usr/bin/killall` (to restart Spotlight when you switch on `spotlightAppsOnly`).
 - **Files it writes:** the log, `~/.config/calmtile/desktops.json` (desktop numbers),
+  `layout.json` (which window has which tile, by number), `min-sizes.json` (the smallest size each app accepts),
   `launcher-usage.json` (how often you start each app, by name), the LaunchAgent if you enable start at
   login, and the Spotlight preference if you enable `spotlightAppsOnly` (restored on quit). While it runs
   it turns off macOS's "show menu bar in full screen" (`hideMenuBarInFullscreen`), and while the screen is
