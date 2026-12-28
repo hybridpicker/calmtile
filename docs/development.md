@@ -246,6 +246,8 @@ back on the desktop.
 
 Not verified yet:
 
+- Choosing a roomier tile for a new window, turning splits after a close and regrouping for minimum sizes with real
+  windows: covered by the self-test only.
 - The status block going away in Mission Control (`OverviewWatch`, now shared with the bar), and its menus on a
   short click by hand (`--post-drag` holds the button for a second, and the menu closed after the release).
 - The way back to a full-screen app's Space by focusing its window (`fullscreenWindows` in `Controller.goTo`): written after the owner's test above, not seen yet. Also not seen: the arrow presses across a single Space, and the fallback from the one to the other.

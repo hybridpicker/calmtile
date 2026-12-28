@@ -11,7 +11,9 @@ your attention on the work in them.
 
 - **Dwindle layout.** The first window fills the workspace. Each new window splits the focused window along
   its longer side: side by side when it is wider than tall, stacked when it is taller than wide. Closing a
-  window hands its space to the sibling it was split from. That is Hyprland's default layout.
+  window hands its space to the sibling it was split from, and the splits in there turn to suit the new shape:
+  two stacked windows that get the whole width go side by side. A split you flipped yourself (`⌃⌥S`) stays as it
+  is. That is Hyprland's default layout, except that a tile too small to split is spared (section 4).
 - **Workspaces.** Nine of them, `⌘1…9`; five in desktops mode (`desktops`), where `⌘6…9` are left to the app.
   A window belongs to exactly one workspace (or to the scratchpad).
 - **A bar at the top** (`"bar": true`), as in Omarchy: workspaces, day and time, battery, black with white text.
@@ -162,7 +164,10 @@ It shows no window titles.
 
 **Where a new window goes.** On the current workspace, split from the focused window. In parked mode a
 window that would push a tile below `minTileWidth` × `minTileHeight` (420 × 280 px) opens on the next
-workspace with room instead and calmtile switches there; in desktops mode it tiles here however small.
+workspace with room instead and calmtile switches there. In desktops mode it stays here and calmtile looks for a
+better place: the focused window split the other way, else the largest other tile with room for two. Four windows
+on a 1440 pt wide display so make a two by two grid instead of two 360 pt slivers. When no tile has room, the
+largest one is split, so the tiles shrink evenly. With both keys at 0 the focused window is always split.
 
 **Focus after a switch.** The window you used last on that workspace is focused. When the focused window
 closes, focus returns to the last used window of the workspace, not to whatever macOS raises.
@@ -229,8 +234,8 @@ lists scratchpad windows; clicking one shows it.
 - **Minimum sizes.** When an app refuses to shrink to its tile, calmtile remembers the size it insists on
   and gives it that room; the neighbours shrink. In parked mode a window whose minimum cannot sit beside its
   neighbours moves to the next workspace with room. In desktops mode calmtile first flips splits (side by side
-  to stacked and back, fewest first) to find an arrangement in which every learned minimum fits; only when
-  none does, two windows stay side by side without overlapping: the one asking for the largest share of the
+  to stacked and back, fewest first) to find an arrangement in which every learned minimum fits, then tries to
+  put one window beside another tile or group of tiles; only when nothing fits, two windows stay side by side without overlapping: the one asking for the largest share of the
   desktop on the left, the other past the right screen edge. With three or more, the one asking for the largest
   share floats where its app had put it. When no workspace has room in parked mode, the window itself floats. A window
   that floated for lack of room tiles again as soon as two windows are left; one floated by hand stays floating until `⌃⌥T`.
@@ -261,7 +266,7 @@ reload, in an alert and in the log (`config: …`); `--print-config` writes the 
 | `useSpaces` | false | workspaces are real macOS desktops |
 | `desktops` | 5 | desktops mode: only workspaces 1…N (1–9); `⌘6`…`⌘9` and `⌘⌥6`…`⌘⌥9` above it are left to the app, and no desktop beyond N is created |
 | `removeEmptyDesktops` | false | desktops mode: a desktop left without windows is removed (Mission Control shows for a second) |
-| `minTileWidth`, `minTileHeight` | 420, 280 | smallest tile in parked mode; 0 turns the rule off |
+| `minTileWidth`, `minTileHeight` | 420, 280 | smallest tile a new window may leave: otherwise it opens on the next workspace (parked mode) or splits another tile (desktops mode); 0 turns the rule off |
 | `theme` | `"catppuccin"` | default theme |
 | `borderColor` | theme accent | `"#rrggbb"` |
 | `borderWidth`, `borderRadius` | 3, 12 | border width and corner radius in points; width 0 = no border |

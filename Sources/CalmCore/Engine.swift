@@ -54,8 +54,8 @@ public final class Engine {
     /// A window that does not fit its workspace may move to another one. Off when workspaces are real macOS
     /// Spaces, where calmtile cannot move windows between them; windows then always tile where they are.
     public var allowOverflow = true
-    /// A tile is never split below this size: the new window goes to another workspace instead (0 turns the
-    /// rule off). Only consulted while `allowOverflow` is on.
+    /// A tile is not split below this size (0 turns the rule off). While `allowOverflow` is on the new window goes to
+    /// another workspace instead, otherwise to another tile with room, and to the largest one when none has.
     public var minTile = CGSize(width: 420, height: 280)
 
     public private(set) var monitors: [Monitor]
@@ -117,7 +117,7 @@ public final class Engine {
         guard let ws = workspaces[currentWorkspace], !ws.free, ws.fullscreen == nil, !allowOverflow || fits(into: ws) else { return nil }
         let probe = WindowID.max
         insertTiled(probe, into: ws)
-        defer { ws.tree.remove(probe) }
+        defer { ws.tree.remove(probe) }   // the plain removal: nothing else may turn
         return ws.tree.frames(in: rect(of: ws), gap: gap)[probe]
     }
 
@@ -171,7 +171,7 @@ public final class Engine {
     /// Turn a tiled window into a floating one at `frame` (title rules: playlists, inspectors, DevTools).
     public func makeFloating(_ id: WindowID, frame: CGRect) {
         guard let n = home[id], n != 0, let ws = workspaces[n], ws.tree.contains(id) else { return }
-        ws.tree.remove(id)
+        ws.tree.remove(id, in: rect(of: ws), gap: gap)
         ws.floating.append(id)
         if ws.fullscreen == id { ws.fullscreen = nil }
         floatFrames[id] = frame
@@ -209,7 +209,7 @@ public final class Engine {
             if !allowOverflow, arrangeWithoutFloating(ws) { return true }
             // Cannot sit beside its neighbours without overlapping them: move it to a workspace with room.
             if let other = roomyWorkspace(after: ws, needing: m) {
-                ws.tree.remove(id)
+                ws.tree.remove(id, in: rect(of: ws), gap: gap)
                 if ws.lastFocused == id { ws.lastFocused = ws.tree.windows.last ?? ws.floating.last }
                 let target = ensure(other)
                 home[id] = other
@@ -223,7 +223,7 @@ public final class Engine {
                 let out = ws.tree.windows.filter { fixedSizes[$0] == nil }.max { share($0, of: area) < share($1, of: area) } ?? id
                 let tile = ws.tree.frames(in: area, gap: gap)[out]?.size ?? .zero
                 let least = minSizes[out] ?? .zero
-                ws.tree.remove(out)
+                ws.tree.remove(out, in: rect(of: ws), gap: gap)
                 if ws.lastFocused == out { ws.lastFocused = ws.tree.windows.last ?? ws.floating.last }
                 if allowOverflow { minSizes[out] = nil } else { floatedForRoom.insert(out) }
                 ws.floating.append(out)
@@ -241,13 +241,17 @@ public final class Engine {
         return max(s.width / area.width, s.height / area.height)
     }
 
-    /// Desktops mode, minimums that do not fit the current arrangement: flip splits, or, for two windows that fit in no
-    /// arrangement, keep them side by side without overlapping: the one asking for the largest share of the desktop
-    /// first, the other past the right edge (Quartet of 1051 x 816 and the App Store on 1440 x 900). False when neither
-    /// helps, which leaves the tree as it was.
+    /// Desktops mode, minimums that do not fit the current arrangement: flip splits, else regroup the windows, or, for
+    /// two windows that fit in no arrangement, keep them side by side without overlapping: the one asking for the
+    /// largest share of the desktop first, the other past the right edge (Quartet of 1051 x 816 and the App Store on
+    /// 1440 x 900). False when none of it helps, which leaves the tree as it was.
     private func arrangeWithoutFloating(_ ws: Workspace) -> Bool {
         let area = rect(of: ws)
         if ws.tree.rearrangeToFit(in: area, gap: gap) {
+            ws.tree.overflowing = false
+            return true
+        }
+        if ws.tree.regroupToFit(in: area, gap: gap) {
             ws.tree.overflowing = false
             return true
         }
@@ -306,7 +310,7 @@ public final class Engine {
     /// The app cannot get as small as its tile (minimum size): let it float at the size it insists on.
     public func floatTooBig(_ id: WindowID, actual: CGSize) {
         guard let n = home[id], n != 0, let ws = workspaces[n], ws.tree.contains(id) else { return }
-        ws.tree.remove(id)
+        ws.tree.remove(id, in: rect(of: ws), gap: gap)
         ws.floating.append(id)
         if ws.fullscreen == id { ws.fullscreen = nil }
         floatFrames[id] = centered(actual, on: ws.monitor)
@@ -542,7 +546,7 @@ public final class Engine {
             floatFrames[id] = nil
             insertTiled(id, into: ws)
         } else if let f = tiledFrames()[id] {
-            ws.tree.remove(id)
+            ws.tree.remove(id, in: rect(of: ws), gap: gap)
             ws.floating.append(id)
             floatFrames[id] = f.insetBy(dx: 24, dy: 24)
             if ws.fullscreen == id { ws.fullscreen = nil }
@@ -672,11 +676,11 @@ public final class Engine {
 
     private func insertTiled(_ id: WindowID, into ws: Workspace) {
         let near = ws.lastFocused.flatMap { ws.tree.contains($0) ? $0 : nil }
-        ws.tree.insert(id, near: near, in: rect(of: ws), gap: gap)
+        ws.tree.insert(id, near: near, in: rect(of: ws), gap: gap, minTile: minTile)
     }
 
     private func detach(_ id: WindowID, from ws: Workspace) {
-        ws.tree.remove(id)
+        ws.tree.remove(id, in: rect(of: ws), gap: gap)
         ws.floating.removeAll { $0 == id }
         if ws.fullscreen == id { ws.fullscreen = nil }
         if ws.lastFocused == id { ws.lastFocused = ws.tree.windows.last ?? ws.floating.last }

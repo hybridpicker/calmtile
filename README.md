@@ -32,8 +32,8 @@ A personal daily driver, young, with rough edges:
 
 ## Features
 
-- **Dwindle tiling.** A new window splits the focused one along its longer side. Gaps, a border on the
-  focused window, eight themes.
+- **Dwindle tiling.** A new window splits the focused one along its longer side, or a roomier one when that would
+  leave slivers; closing one rearranges what is left. Gaps, a border on the focused window, eight themes.
 - **Nine workspaces.** Either *parked* (default: other workspaces are moved off screen, no macOS desktops
   involved) or real macOS desktops with `"useSpaces": true` ([how](docs/desktops.md)), five of them by default.
 - **A bar at the top** (`"bar": true`), as in Omarchy: workspaces, day and time, battery. The tiles start
@@ -111,8 +111,8 @@ accept a one-person project.
 - Windows are moved after they open (there is no compositor), so an app draws a new window at its own size first.
   Opened with a calmtile key, Terminal is at its tile 33 ms later, during macOS's opening animation (measured).
 - A window whose minimum size cannot sit beside its neighbours floats, after calmtile has tried flipping
-  splits to make room (desktops mode; parked mode moves it to the next workspace). Four large windows on one
-  desktop of a 1440 pt wide display are about the limit.
+  splits and regrouping windows to make room (desktops mode; parked mode moves it to the next workspace). Four
+  large windows on one desktop of a 1440 pt wide display are about the limit.
 - A window that snaps to its own grid (Terminal: whole character cells) takes a little less than its tile, and
   its neighbours take the rest. With no neighbour on that side to take it, or one that snaps as well, a strip
   narrower than one character cell stays.

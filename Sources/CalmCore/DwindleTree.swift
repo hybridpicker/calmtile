@@ -23,6 +23,8 @@ public final class DwindleTree {
         weak var parent: Node?
         var axis: Axis = .horizontal
         var ratio: CGFloat = 0.5
+        /// The user flipped this split by hand: closing a neighbour does not turn it again.
+        var pinned = false
 
         init(window: WindowID) { self.window = window }
         init(first: Node, second: Node, axis: Axis) {
@@ -214,8 +216,9 @@ public final class DwindleTree {
         return out
     }
 
-    /// Insert `id` by splitting the leaf of `near` (or the last window) along its longer side.
-    public func insert(_ id: WindowID, near: WindowID?, in rect: CGRect, gap: CGFloat) {
+    /// Insert `id` by splitting the leaf of `near` (or the last window) along its longer side. When that would leave
+    /// a tile below `minTile` or a learned minimum, another tile is split instead (see `roomierSpot`).
+    public func insert(_ id: WindowID, near: WindowID?, in rect: CGRect, gap: CGFloat, minTile: CGSize = .zero) {
         guard !contains(id) else { return }
         let newLeaf = Node(window: id)
         guard let root = root else {
@@ -223,7 +226,7 @@ public final class DwindleTree {
             return
         }
         let frames = self.frames(in: rect, gap: gap)
-        let target: Node
+        var target: Node
         if let n = near, let l = leaf(of: n) { target = l }
         else if let last = windows.last, let l = leaf(of: last) { target = l }
         else { target = root }
@@ -239,19 +242,98 @@ public final class DwindleTree {
                 let freeW = rect.width - min(rect.width, m.width)
                 let freeH = rect.height - min(rect.height, m.height)
                 axis = freeW >= freeH ? .horizontal : .vertical
+            } else if let spot = roomierSpot(than: w, frames: frames, gap: gap, minTile: minTile), let l = leaf(of: spot.window) {
+                target = l
+                axis = spot.axis
             }
         }
+        wrap(target, with: newLeaf, axis: axis)
+    }
 
+    /// Replace `target` by a split of it and `leaf`.
+    private func wrap(_ target: Node, with leaf: Node, axis: Axis, leafFirst: Bool = false) {
         let oldParent = target.parent
-        let split = Node(first: target, second: newLeaf, axis: axis)
+        let split = Node(first: leafFirst ? leaf : target, second: leafFirst ? target : leaf, axis: axis)
         split.parent = oldParent
         if let p = oldParent {
             if p.first === target { p.first = split } else { p.second = split }
         } else {
-            self.root = split
+            root = split
         }
         target.parent = split
-        newLeaf.parent = split
+        leaf.parent = split
+    }
+
+    /// Where a new window goes when halving `focused` along its longer side would leave a tile too small to use:
+    /// `focused` split the other way, else the largest other tile with room for two. When no tile has room, the
+    /// largest one is split, so tiles shrink evenly instead of the newest ones to slivers. Nil: split `focused` as usual.
+    private func roomierSpot(than focused: WindowID, frames: [WindowID: CGRect], gap: CGFloat, minTile: CGSize) -> (window: WindowID, axis: Axis)? {
+        guard minTile.width > 0 || minTile.height > 0, let own = frames[focused] else { return nil }
+        func longer(_ f: CGRect) -> Axis { return f.width >= f.height ? .horizontal : .vertical }
+        func other(_ a: Axis) -> Axis { return a == .horizontal ? .vertical : .horizontal }
+        func hasRoom(_ w: WindowID, _ f: CGRect, _ axis: Axis) -> Bool {
+            let least = minSize(w)
+            switch axis {
+            case .horizontal: return max(least.width, minTile.width) + gap + minTile.width <= f.width
+            case .vertical: return max(least.height, minTile.height) + gap + minTile.height <= f.height
+            }
+        }
+        if hasRoom(focused, own, longer(own)) { return nil }
+        if hasRoom(focused, own, other(longer(own))) { return (focused, other(longer(own))) }
+        func area(_ f: CGRect) -> CGFloat { return f.width * f.height }
+        var roomy: (window: WindowID, axis: Axis, area: CGFloat)?
+        var largest: (window: WindowID, axis: Axis, area: CGFloat)?
+        for w in windows where w != focused {
+            // A fixed-size window has nothing to give.
+            guard let f = frames[w], !isFixed(w) else { continue }
+            if area(f) > (largest?.area ?? 0) { largest = (w, longer(f), area(f)) }
+            guard area(f) > (roomy?.area ?? 0),
+                  let axis = [longer(f), other(longer(f))].first(where: { hasRoom(w, f, $0) }) else { continue }
+            roomy = (w, axis, area(f))
+        }
+        if let r = roomy { return (r.window, r.axis) }
+        // Clearly larger only: tiles differ by a few points when a window snaps to its own grid.
+        if let l = largest, l.area > area(own) * 1.25 { return (l.window, l.axis) }
+        return nil
+    }
+
+    private func isFixed(_ w: WindowID) -> Bool {
+        guard hasMaxSizes() else { return false }
+        let m = maxSize(w)
+        return m.width.isFinite || m.height.isFinite
+    }
+
+    /// Remove `id` and give its space to its sibling. The splits in there were made for a smaller tile of another
+    /// shape, so each turns along the longer side of the space it has now, as if its windows had just opened (two
+    /// stacked windows that get the whole width go side by side). Splits flipped by hand stay as they are.
+    public func remove(_ id: WindowID, in rect: CGRect, gap: CGFloat) {
+        guard let parent = leaf(of: id)?.parent, let sibling = parent.first?.window == id ? parent.second : parent.first else {
+            remove(id)
+            return
+        }
+        remove(id)
+        guard sibling.window == nil else { return }
+        let space = plainRect(of: sibling, in: rect, gap: gap)
+        var turned = [Node]()
+        func turn(_ n: Node, _ r: CGRect) {
+            guard let a = n.first, let b = n.second else { return }
+            let axis: Axis = r.width >= r.height ? .horizontal : .vertical
+            // Beside a fixed-size window the direction was chosen by the room it leaves, not by the shape.
+            let besideFixed = [a, b].contains { $0.window.map(isFixed) ?? false }
+            if n.axis != axis, !n.pinned, !besideFixed {
+                n.axis = axis
+                turned.append(n)
+            }
+            let (ra, rb) = plainHalves(of: n, in: r, gap: gap)
+            turn(a, ra)
+            turn(b, rb)
+        }
+        turn(sibling, space)
+        guard !turned.isEmpty else { return }
+        let need = minimum(gap: gap)
+        if need.width > rect.width || need.height > rect.height {   // the old directions may hold the learned minimums
+            for n in turned { n.axis = n.axis == .horizontal ? .vertical : .horizontal }
+        }
     }
 
     public func remove(_ id: WindowID) {
@@ -280,6 +362,7 @@ public final class DwindleTree {
     public func toggleSplit(of id: WindowID) {
         guard let p = leaf(of: id)?.parent else { return }
         p.axis = (p.axis == .horizontal) ? .vertical : .horizontal
+        p.pinned = true
     }
 
     /// Two windows whose minimums fit neither side by side nor stacked were placed side by side anyway, the second one
@@ -330,6 +413,50 @@ public final class DwindleTree {
         return false
     }
 
+    /// Take one window out and put it beside another tile or group of tiles, so that the minimum sizes fit `rect`: for
+    /// when no flip of the splits does. Of all such arrangements the one whose smallest tile is largest wins.
+    /// Returns false, leaving the tree as it was, when none fits.
+    public func regroupToFit(in rect: CGRect, gap: CGFloat) -> Bool {
+        let all = windows
+        guard all.count > 2, all.count <= 12, let start = root else { return false }
+        func copy(_ n: Node) -> Node {
+            if let w = n.window { return Node(window: w) }
+            let c = Node(first: copy(n.first!), second: copy(n.second!), axis: n.axis)
+            c.ratio = n.ratio
+            c.pinned = n.pinned
+            c.first!.parent = c
+            c.second!.parent = c
+            return c
+        }
+        var best: (root: Node, smallest: CGFloat)?
+        for w in all {
+            root = copy(start)
+            remove(w)
+            var spots = [Node]()
+            func collect(_ n: Node?) {
+                guard let n = n else { return }
+                spots.append(n)
+                collect(n.first); collect(n.second)
+            }
+            collect(root)
+            for spot in spots {
+                for axis in [Axis.horizontal, .vertical] {
+                    for leafFirst in [false, true] {
+                        wrap(spot, with: Node(window: w), axis: axis, leafFirst: leafFirst)
+                        let need = minimum(gap: gap)
+                        if need.width <= rect.width, need.height <= rect.height {
+                            let smallest = frames(in: rect, gap: gap).values.map { $0.width * $0.height }.min() ?? 0
+                            if smallest > (best?.smallest ?? -1) { best = (copy(root!), smallest) }
+                        }
+                        remove(w)
+                    }
+                }
+            }
+        }
+        root = best?.root ?? start
+        return best != nil
+    }
+
     /// Move the nearest divider of the matching axis in `direction`.
     public func moveDivider(of id: WindowID, direction: Direction, amount: CGFloat) {
         let want: Axis = (direction == .left || direction == .right) ? .horizontal : .vertical
@@ -352,26 +479,37 @@ public final class DwindleTree {
         p.ratio = min(0.9, max(0.1, p.ratio + sign * amount))
     }
 
-    /// Mouse resize: move the nearest horizontal and vertical dividers around `id` by pixels.
-    /// `rect` and `gap` must match what `frames` was called with.
-    public func dragDividers(of id: WindowID, dx: CGFloat, dy: CGFloat, in rect: CGRect, gap: CGFloat) {
-        guard let target = leaf(of: id) else { return }
+    private func plainHalves(of n: Node, in r: CGRect, gap: CGFloat) -> (CGRect, CGRect) {
+        let extent = n.axis == .horizontal ? r.width : r.height
+        return DwindleTree.halves(of: r, axis: n.axis, first: ((extent - gap) * n.ratio).rounded(), gap: gap)
+    }
+
+    /// The space of one split or window by the ratios alone.
+    private func plainRect(of n: Node, in rect: CGRect, gap: CGFloat) -> CGRect {
+        guard let p = n.parent else { return rect }
+        let (ra, rb) = plainHalves(of: p, in: plainRect(of: p, in: rect, gap: gap), gap: gap)
+        return p.first === n ? ra : rb
+    }
+
+    /// The space of every split and window by the ratios alone, without minimum, fixed or grid sizes.
+    private func plainRects(in rect: CGRect, gap: CGFloat) -> [ObjectIdentifier: CGRect] {
         var rects = [ObjectIdentifier: CGRect]()
         func walk(_ n: Node, _ r: CGRect) {
             rects[ObjectIdentifier(n)] = r
             guard let a = n.first, let b = n.second else { return }
-            switch n.axis {
-            case .horizontal:
-                let (ra, rb) = DwindleTree.halves(of: r, axis: .horizontal, first: ((r.width - gap) * n.ratio).rounded(), gap: gap)
-                walk(a, ra)
-                walk(b, rb)
-            case .vertical:
-                let (ra, rb) = DwindleTree.halves(of: r, axis: .vertical, first: ((r.height - gap) * n.ratio).rounded(), gap: gap)
-                walk(a, ra)
-                walk(b, rb)
-            }
+            let (ra, rb) = plainHalves(of: n, in: r, gap: gap)
+            walk(a, ra)
+            walk(b, rb)
         }
         if let root = root { walk(root, rect) }
+        return rects
+    }
+
+    /// Mouse resize: move the nearest horizontal and vertical dividers around `id` by pixels.
+    /// `rect` and `gap` must match what `frames` was called with.
+    public func dragDividers(of id: WindowID, dx: CGFloat, dy: CGFloat, in rect: CGRect, gap: CGFloat) {
+        guard let target = leaf(of: id) else { return }
+        let rects = plainRects(in: rect, gap: gap)
         for axis in [Axis.horizontal, Axis.vertical] {
             let delta = axis == .horizontal ? dx : dy
             guard delta != 0 else { continue }

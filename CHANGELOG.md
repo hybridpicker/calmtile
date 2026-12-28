@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Desktops mode: a new window no longer cuts the focused tile into slivers. When halving it would leave less than
+  `minTileWidth` × `minTileHeight`, it is split the other way, or the largest other tile is split; when no tile has
+  room, the largest one shrinks. Four windows on 1440 x 900 make a two by two grid (before: two of them 360 pt wide).
+- Closing a window turns the splits that get its space along their longer side again, as Hyprland does: two
+  stacked windows go side by side instead of staying as two flat strips. Splits flipped by hand stay, and nothing
+  turns when the learned minimum sizes would not fit.
+- Desktops mode: when flipping splits cannot hold every minimum size, calmtile regroups the windows before it lets
+  one float.
 - New `"systemStatus": ["cpu", "memory", "disk"]` (default: empty): the status block also shows how busy the Mac is,
   with processor load, memory used and free disk space, orange or red when one of them runs short. calmtile's menu
   then has a "This Mac" section with the details (load, memory pressure, swap, temperature), and a click on the

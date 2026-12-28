@@ -417,12 +417,13 @@ do {
     let areas = [CGRect(x: 0, y: 0, width: 1440, height: 900), CGRect(x: 64.5, y: 24, width: 1375.5, height: 875.25),
                  CGRect(x: 1440, y: -200, width: 2560, height: 1415), CGRect(x: 0, y: 0, width: 1001, height: 777)]
     for area in areas {
-        for (gap, outer) in [(CGFloat(0), CGFloat(0)), (8, 8), (7.5, 3.25)] {
+        for (gap, outer, minTile) in [(CGFloat(0), CGFloat(0), CGSize.zero), (8, 8, .zero), (7.5, 3.25, .zero),
+                                      (0, 0, CGSize(width: 420, height: 280)), (8, 8, CGSize(width: 420, height: 280))] {
             let e = Engine(monitors: [Monitor(id: 0, frame: area)])
             e.gap = gap
             e.outerGap = outer
             e.allowOverflow = false
-            e.minTile = .zero
+            e.minTile = minTile
             let inner = Monitor.aligned(area.insetBy(dx: outer, dy: outer))
             var ids = [WindowID](), next: WindowID = 1
             var notIntegral = 0, overlapping = 0, outside = 0, unfilled = 0, noNeighbour = 0
@@ -455,7 +456,7 @@ do {
                     }
                 }
             }
-            let what = "\(Int(area.width))x\(Int(area.height)) gap \(gap)/\(outer)"
+            let what = "\(Int(area.width))x\(Int(area.height)) gap \(gap)/\(outer) min \(Int(minTile.width))"
             check(notIntegral == 0, "\(what): every tile is on whole points (\(notIntegral) not)")
             check(overlapping == 0, "\(what): tiles never overlap (\(overlapping) pairs)")
             check(outside == 0, "\(what): tiles stay inside the area (\(outside) outside)")
@@ -532,6 +533,117 @@ do {
     // really too much: three windows of 600 do not fit side by side in 1440 and cannot be stacked high enough either
     e.noteMinSize(2, want: small, got: CGSize(width: 1500, height: 100))
     check(e.isFloating(2), "a minimum that no arrangement holds still floats")
+}
+
+// where a new window goes when the focused tile is too small to split, and what closing does to the rest
+do {
+    func desktop() -> Engine {
+        let e = Engine(monitors: [Monitor(id: 0, frame: CGRect(x: 0, y: 0, width: 1440, height: 900))])
+        e.gap = 0
+        e.outerGap = 0
+        e.allowOverflow = false
+        return e
+    }
+    let e = desktop()
+    for id in 1...3 { e.windowAppeared(WindowID(id), floating: false) }   // 1 | (2 over 3), focus on 3
+    let three = e.plan(), next = e.nextTile()
+    check(e.plan() == three, "asking for the next tile changes nothing when it goes elsewhere")
+    e.windowAppeared(4, floating: false)
+    check(frame(e.plan()[4]) == next, "nextTile names the other tile too")
+    check(e.tiledFrames().values.allSatisfy { $0.size == CGSize(width: 720, height: 450) }, "four windows make a two by two grid")
+    check(frame(e.plan()[3]) == frame(three[3]), "the focused window keeps its tile when another one is split")
+    for id in 5...8 { e.windowAppeared(WindowID(id), floating: false) }
+    check(e.tiledFrames().values.allSatisfy { $0.size == CGSize(width: 360, height: 450) }, "eight windows share the desktop evenly")
+
+    let classic = desktop()
+    classic.minTile = .zero
+    for id in 1...4 { classic.windowAppeared(WindowID(id), floating: false) }
+    check(frame(classic.plan()[4])?.size == CGSize(width: 360, height: 450), "minTile 0 always splits the focused window")
+
+    // a learned minimum counts as well: 1 needs 1100 of 1440, so 340 beside it is too little, but not below it
+    let wide = desktop()
+    wide.windowAppeared(1, floating: false)
+    wide.noteMinSize(1, want: CGSize(width: 720, height: 900), got: CGSize(width: 1100, height: 900))
+    wide.windowAppeared(2, floating: false)
+    check(frame(wide.plan()[2]) == CGRect(x: 0, y: 450, width: 1440, height: 450), "below a window that leaves too little beside it")
+
+    // closing: the splits that get the space follow its shape again
+    let c = desktop()
+    for id in 1...3 { c.windowAppeared(WindowID(id), floating: false) }
+    c.windowGone(1)
+    check(frame(c.plan()[2]) == CGRect(x: 0, y: 0, width: 720, height: 900) && frame(c.plan()[3]) == CGRect(x: 720, y: 0, width: 720, height: 900),
+          "stacked windows go side by side when they get the whole width")
+    let pinned = desktop()
+    for id in 1...3 { pinned.windowAppeared(WindowID(id), floating: false) }
+    pinned.toggleSplit()   // 2 | 3
+    pinned.toggleSplit()   // 2 over 3, by hand
+    pinned.windowGone(1)
+    check(frame(pinned.plan()[2]) == CGRect(x: 0, y: 0, width: 1440, height: 450), "a split flipped by hand keeps its direction")
+    let tight = desktop()
+    for id in 1...3 { tight.windowAppeared(WindowID(id), floating: false) }
+    tight.noteMinSize(2, want: CGSize(width: 720, height: 450), got: CGSize(width: 800, height: 450))
+    tight.noteMinSize(3, want: CGSize(width: 720, height: 450), got: CGSize(width: 800, height: 450))
+    tight.windowGone(1)
+    check(frame(tight.plan()[2]) == CGRect(x: 0, y: 0, width: 1440, height: 450), "they stay stacked when their minimums need the width")
+
+    // minimums that no flip can hold, but another grouping can: (1 | 2) over 3
+    let g = desktop()
+    for id in 1...3 { g.windowAppeared(WindowID(id), floating: false) }
+    let small = CGSize(width: 100, height: 100)
+    g.noteMinSize(1, want: small, got: CGSize(width: 700, height: 400))
+    g.noteMinSize(2, want: small, got: CGSize(width: 700, height: 400))
+    g.noteMinSize(3, want: small, got: CGSize(width: 800, height: 400))
+    let tiles = g.tiledFrames()
+    check(tiles.count == 3, "three windows regroup instead of one floating")
+    check((tiles[3]?.width ?? 0) >= 800 && [1, 2].allSatisfy { (tiles[$0]?.width ?? 0) >= 700 } && tiles.values.allSatisfy { $0.height >= 400 },
+          "and every one of them gets its minimum")
+}
+
+// random minimums while windows open and close: nobody is lost, tiles never overlap and every minimum is honoured
+do {
+    var seed: UInt64 = 0xca1f
+    func rnd(_ n: Int) -> Int {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Int((seed >> 33) % UInt64(n))
+    }
+    var lost = 0, overlapping = 0, tooSmall = 0
+    for _ in 0..<60 {
+        let e = Engine(monitors: [Monitor(id: 0, frame: CGRect(x: 0, y: 0, width: 1440, height: 900))])
+        e.gap = 0
+        e.outerGap = 0
+        e.allowOverflow = false
+        var mins = [WindowID: CGSize](), next: WindowID = 1
+        for _ in 0..<25 {
+            if mins.count < 6, rnd(5) < 3 || mins.isEmpty {
+                mins[next] = CGSize(width: 200 + rnd(6) * 100, height: 150 + rnd(5) * 80)
+                e.windowAppeared(next, floating: false)
+                next += 1
+            } else {
+                let gone = mins.keys.sorted()[rnd(mins.count)]
+                e.windowGone(gone)
+                mins[gone] = nil
+            }
+            // What the controller does: place, measure, report, until nobody is larger than its tile.
+            var rounds = 0
+            while rounds < 40, let (id, f) = e.tiledFrames().sorted(by: { $0.key < $1.key }).first(where: { id, f in
+                f.width + 8 < mins[id]!.width || f.height + 8 < mins[id]!.height }) {
+                let got = CGSize(width: max(f.width, mins[id]!.width), height: max(f.height, mins[id]!.height))
+                if !e.noteMinSize(id, want: f.size, got: got) { break }
+                rounds += 1
+            }
+            if Set(e.windows(in: 1)) != Set(mins.keys) || e.windows(in: 1).count != mins.count { lost += 1 }
+            let tiles = Array(e.tiledFrames())
+            for i in 0..<tiles.count { for j in (i + 1)..<tiles.count {
+                let o = tiles[i].value.intersection(tiles[j].value)
+                if o.width > 0.5 && o.height > 0.5 { overlapping += 1 }
+            } }
+            // Two windows that fit in no arrangement run past the edge on purpose.
+            if tiles.count > 2 { tooSmall += tiles.filter { $0.value.width + 8 < mins[$0.key]!.width || $0.value.height + 8 < mins[$0.key]!.height }.count }
+        }
+    }
+    check(lost == 0, "random minimums: every window stays on the workspace once (\(lost) steps not)")
+    check(overlapping == 0, "random minimums: tiles never overlap (\(overlapping) pairs)")
+    check(tooSmall == 0, "random minimums: every tile holds its window's minimum (\(tooSmall) not)")
 }
 
 // a window that snaps to its own grid: the neighbours take what it leaves of its tile
