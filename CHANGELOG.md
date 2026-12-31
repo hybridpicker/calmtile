@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- New `"stackWhenFull"` (default `false`): a window that would push a tile below `minTileWidth` × `minTileHeight`, or
+  whose minimum size fits in no arrangement, shares the focused window's tile instead of making the others smaller,
+  floating or going to another workspace. Tabs above the tile name every window in it (app icon and name, no
+  titles); a click or `⌃⌥N` (`stack-next`) brings one to the front. When a neighbour closes, stacked windows get tiles
+  of their own again. Stacks survive a restart of calmtile.
+- New `"menuBarStatusQuiet"` (default `false`): the status block shows only the workspaces as dots, day and time. The
+  battery and the `systemStatus` figures appear when one of them runs short.
+- macOS 27: the `menuBarStatus` block covers every status item again. The window list no longer has them, so the block
+  was only as wide as its own text and the leftmost items showed beside it; their places now come from Accessibility.
 - Desktops mode: a calmer top edge when switching with `⌘1…9`. The number in the `menuBarStatus` block changes with the
   key press and fades over; before, it jumped once the slide was over. Digits all take the same width and the block's
   left edge stays put, so the figures next to the number no longer twitch, and the block no

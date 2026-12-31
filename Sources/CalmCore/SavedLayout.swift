@@ -25,6 +25,15 @@ public struct SavedLayout: Codable, Equatable {
             }
         }
 
+        func renaming(_ old: WindowID, to new: WindowID) -> Tile {
+            switch self {
+            case .window(let w): return .window(w == old ? new : w)
+            case .split(let sideBySide, let ratio, let byHand, let a, let b):
+                return .split(sideBySide: sideBySide, ratio: ratio, byHand: byHand,
+                              first: a.renaming(old, to: new), second: b.renaming(old, to: new))
+            }
+        }
+
         /// The splits around `id`, innermost first: what is on the other side and whether `id` comes first.
         func path(to id: WindowID) -> [Step]? {
             switch self {
@@ -61,7 +70,14 @@ public struct SavedLayout: Codable, Equatable {
         public var floating: [Floating] = []
         public var free = false
 
-        public var windows: [WindowID] { return (tiles?.windows ?? []) + floating.map { $0.id } }
+        /// Windows sharing a tile, in the order of their tabs; `tiles` names the front one. Optional: files written before
+        /// there were stacks have none.
+        public var stacks: [[WindowID]]?
+
+        public var windows: [WindowID] {
+            let tiled = tiles?.windows ?? []
+            return tiled + (stacks ?? []).flatMap { $0 }.filter { !tiled.contains($0) } + floating.map { $0.id }
+        }
     }
 
     public var workspaces: [Int: Workspace] = [:]
@@ -78,7 +94,15 @@ public struct SavedLayout: Codable, Equatable {
         out.current = current
         for (n, ws) in workspaces {
             var w = ws
-            w.tiles = ws.tiles?.keeping(keep)
+            // A stack whose front window is gone keeps its tile for the others.
+            for s in ws.stacks ?? [] {
+                guard let tiled = w.tiles?.windows, let front = s.first(where: { tiled.contains($0) }), !keep(front),
+                      let next = s.first(where: keep) else { continue }
+                w.tiles = w.tiles?.renaming(front, to: next)
+            }
+            w.tiles = w.tiles?.keeping(keep)
+            let left = (ws.stacks ?? []).map { $0.filter(keep) }.filter { $0.count > 1 }
+            w.stacks = left.isEmpty ? nil : left
             w.floating = ws.floating.filter { keep($0.id) }
             if !w.windows.isEmpty { out.workspaces[n] = w }
         }

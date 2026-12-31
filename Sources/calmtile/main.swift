@@ -12,6 +12,11 @@ if CommandLine.arguments.contains("--dump-windows") {
     exit(0)
 }
 
+if CommandLine.arguments.contains("--dump-menu-extras") {
+    print(MenuExtras.dump())
+    exit(0)
+}
+
 if let i = CommandLine.arguments.firstIndex(of: "--dump-dock") {   // test aid: the Dock's accessibility tree while Mission Control is open
     let depth = i + 1 < CommandLine.arguments.count ? Int(CommandLine.arguments[i + 1]) ?? 6 : 6
     print(Spaces.dumpDock(depth: depth))

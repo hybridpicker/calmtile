@@ -39,6 +39,7 @@ enum Action {
     case toggleFullscreen
     case toggleSplit
     case balance
+    case stackNext
     case close
     case backAndForth
     case moveWorkspaceToMonitor
@@ -70,6 +71,7 @@ enum Action {
         case "toggle-fullscreen": return .toggleFullscreen
         case "toggle-split": return .toggleSplit
         case "balance": return .balance
+        case "stack-next": return .stackNext
         case "close": return .close
         case "back-and-forth": return .backAndForth
         case "move-workspace-to-monitor": return .moveWorkspaceToMonitor
@@ -175,6 +177,8 @@ struct Config {
     var menuBarBackground: String?
     /// calmtile's own status block (workspace, battery, day and time) over the menu bar's status items.
     var menuBarStatus = false
+    /// The status block shows only the workspaces as dots, day and time; battery and `systemStatus` when one runs short.
+    var menuBarStatusQuiet = false
     /// How busy the Mac is, in the status block and in calmtile's menu: "cpu", "memory", "disk". Empty: off.
     var systemStatus: [SystemLoad.Item] = []
     /// A fixed bar along the top of the main display (Omarchy's Waybar): workspaces, day and time, battery.
@@ -226,6 +230,9 @@ struct Config {
     /// A tile is never split below this size; the new window goes to a workspace with room instead.
     var minTileWidth: CGFloat = 420
     var minTileHeight: CGFloat = 280
+    /// A window without room for a tile of its own shares the focused one's, with tabs above, instead of making the
+    /// others smaller (desktops mode) or opening on another workspace (parked mode).
+    var stackWhenFull = false
     /// Spotlight lists applications only while calmtile runs (original categories restored on quit/pause).
     var spotlightAppsOnly = false
     /// The trackpad's four-finger gestures are off while calmtile runs (original values restored on quit/pause).
@@ -267,6 +274,7 @@ struct Config {
         b["ctrl-cmd-l"] = "toggle-workspace-float"   // Omarchy 4.5: Super+L, a floating workspace
         b["ctrl-alt-s"] = "toggle-split"
         b["ctrl-alt-b"] = "balance"
+        b["ctrl-alt-n"] = "stack-next"
         b["ctrl-alt-w"] = "close"
         b["ctrl-alt-tab"] = "back-and-forth"
         b["ctrl-alt-r"] = "reload"
@@ -294,7 +302,7 @@ struct Config {
         let list: ((Any) -> Bool, String) = ({ $0 is [String] }, "a list of strings")
         var t = [String: ((Any) -> Bool, String)]()
         for k in ["gap", "outerGap", "mainWorkspaces", "desktops", "minTileWidth", "minTileHeight", "borderWidth", "borderRadius", "borderFlash", "barHeight", "cornerMasks"] { t[k] = number }
-        for k in ["useSpaces", "removeEmptyDesktops", "spotlightAppsOnly", "disableFourFingerGestures", "exitFullscreen", "backdrop", "bar", "hideBarWhenMirrored", "hideMenuBarWhenMirrored", "hideMenuBarInFullscreen", "menuBarStatus"] { t[k] = flag }
+        for k in ["useSpaces", "removeEmptyDesktops", "spotlightAppsOnly", "disableFourFingerGestures", "exitFullscreen", "backdrop", "bar", "hideBarWhenMirrored", "hideMenuBarWhenMirrored", "hideMenuBarInFullscreen", "menuBarStatus", "menuBarStatusQuiet", "stackWhenFull"] { t[k] = flag }
         for k in ["borderColor", "backdropColor", "menuBarBackground", "barBackground", "barForeground", "theme", "scratchpadApp", "mouseModifier"] { t[k] = text }
         for k in ["floatApps", "tileFixedApps", "ignoreApps", "passthroughApps", "fullscreenApps", "systemStatus"] { t[k] = list }
         t["floatTitles"] = ({ $0 is [String: [String]] }, "an object of lists of strings")
@@ -327,6 +335,8 @@ struct Config {
             if let v = obj["hideMenuBarWhenMirrored"] as? Bool { cfg.hideMenuBarWhenMirrored = v }
             if let v = obj["hideMenuBarInFullscreen"] as? Bool { cfg.hideMenuBarInFullscreen = v }
             if let v = obj["menuBarStatus"] as? Bool { cfg.menuBarStatus = v }
+            if let v = obj["menuBarStatusQuiet"] as? Bool { cfg.menuBarStatusQuiet = v }
+            if let v = obj["stackWhenFull"] as? Bool { cfg.stackWhenFull = v }
             if let v = obj["systemStatus"] as? [String] {
                 for name in v where SystemLoad.Item(rawValue: name) == nil {
                     problems.append("unknown entry in systemStatus: \(name) (\(SystemLoad.Item.allCases.map { $0.rawValue }.joined(separator: ", ")))")
@@ -408,7 +418,7 @@ struct Config {
         var obj: [String: Any] = [
             "mouseModifier": mouseModifier, "gap": Double(gap), "outerGap": Double(outerGap), "mainWorkspaces": mainWorkspaces, "useSpaces": useSpaces, "removeEmptyDesktops": removeEmptyDesktops, "desktops": desktops,
             "minTileWidth": Double(minTileWidth), "minTileHeight": Double(minTileHeight),
-            "borderWidth": Double(borderWidth), "borderRadius": Double(borderRadius), "borderFlash": borderFlash, "backdrop": backdrop, "cornerMasks": Double(cornerMasks), "bar": bar, "hideBarWhenMirrored": hideBarWhenMirrored, "hideMenuBarWhenMirrored": hideMenuBarWhenMirrored, "hideMenuBarInFullscreen": hideMenuBarInFullscreen, "menuBarStatus": menuBarStatus, "systemStatus": systemStatus.map { $0.rawValue }, "barBackground": barBackground, "barForeground": barForeground, "barHeight": Double(barHeight), "theme": theme, "scratchpadApp": scratchpadApp,
+            "borderWidth": Double(borderWidth), "borderRadius": Double(borderRadius), "borderFlash": borderFlash, "backdrop": backdrop, "cornerMasks": Double(cornerMasks), "bar": bar, "hideBarWhenMirrored": hideBarWhenMirrored, "hideMenuBarWhenMirrored": hideMenuBarWhenMirrored, "hideMenuBarInFullscreen": hideMenuBarInFullscreen, "menuBarStatus": menuBarStatus, "menuBarStatusQuiet": menuBarStatusQuiet, "stackWhenFull": stackWhenFull, "systemStatus": systemStatus.map { $0.rawValue }, "barBackground": barBackground, "barForeground": barForeground, "barHeight": Double(barHeight), "theme": theme, "scratchpadApp": scratchpadApp,
             "spotlightAppsOnly": spotlightAppsOnly, "disableFourFingerGestures": disableFourFingerGestures, "exitFullscreen": exitFullscreen, "fullscreenApps": fullscreenApps, "floatApps": floatApps, "tileFixedApps": tileFixedApps, "floatTitles": floatTitles, "ignoreApps": ignoreApps, "passthroughApps": passthroughApps, "bindings": bindings,
         ]
         if let c = borderColor { obj["borderColor"] = c }

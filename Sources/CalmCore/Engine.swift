@@ -37,13 +37,24 @@ public final class Engine {
         /// Free (Omarchy's floating workspace): every window floats where it is and calmtile leaves it alone. The
         /// tree is kept, so switching back restores the layout.
         var free = false
+        /// Stacked windows: two or more that share one tile, in the order of their tabs. The tree holds the front one.
+        var stacks = [[WindowID]]()
 
         init(number: Int, monitor: Int) {
             self.number = number
             self.monitor = monitor
         }
 
-        var all: [WindowID] { return tree.windows + floating }
+        /// Every window with a tile, those behind another one in its stack included.
+        var tiled: [WindowID] { return stacks.isEmpty ? tree.windows : tree.windows.flatMap { stack(of: $0) ?? [$0] } }
+        var all: [WindowID] { return tiled + floating }
+
+        func stack(of id: WindowID) -> [WindowID]? { return stacks.first { $0.contains(id) } }
+        /// The window the tree holds for `id`: itself, or the front one of its stack. Nil when it is not tiled.
+        func front(of id: WindowID) -> WindowID? {
+            if tree.contains(id) { return id }
+            return stack(of: id)?.first { tree.contains($0) }
+        }
     }
 
     public var gap: CGFloat = 8
@@ -57,6 +68,13 @@ public final class Engine {
     /// A tile is not split below this size (0 turns the rule off). While `allowOverflow` is on the new window goes to
     /// another workspace instead, otherwise to another tile with room, and to the largest one when none has.
     public var minTile = CGSize(width: 420, height: 280)
+    /// A new window that would push a tile below `minTile`, or a minimum size that fits in no arrangement, shares the
+    /// focused window's tile instead (a stack) of shrinking the others, floating or going to another workspace.
+    public var stackWhenFull = false
+    /// Height of the tabs above a stack; its windows get the rest of the tile.
+    public var stackBar: CGFloat = 26
+    /// Windows without room go to another workspace.
+    private var spills: Bool { return allowOverflow && !stackWhenFull }
 
     public private(set) var monitors: [Monitor]
     public private(set) var focused: WindowID?
@@ -118,22 +136,51 @@ public final class Engine {
     /// Tiled frames of the current workspace (what directional focus navigates).
     public func tiledFrames() -> [WindowID: CGRect] {
         guard let ws = workspaces[currentWorkspace], !ws.free else { return [:] }
-        return ws.tree.frames(in: rect(of: ws), gap: gap)
+        return tileFrames(ws)
+    }
+
+    /// The tile of every window the tree holds, below the tabs where it is the front one of a stack.
+    private func tileFrames(_ ws: Workspace) -> [WindowID: CGRect] {
+        var out = ws.tree.frames(in: rect(of: ws), gap: gap)
+        for s in ws.stacks {
+            guard let front = s.first(where: { out[$0] != nil }), let f = out[front] else { continue }
+            let bar = min(stackBar, f.height)
+            out[front] = CGRect(x: f.minX, y: f.minY + bar, width: f.width, height: f.height - bar)
+        }
+        return out
+    }
+
+    public struct Stack: Equatable {
+        /// In the order of the tabs.
+        public let windows: [WindowID]
+        public let front: WindowID
+        /// Where the tabs go, right above the front window.
+        public let bar: CGRect
+    }
+
+    /// The stacks of the current workspace.
+    public func stacks() -> [Stack] {
+        guard let ws = workspaces[currentWorkspace], !ws.free, ws.fullscreen == nil, !ws.stacks.isEmpty else { return [] }
+        let frames = tileFrames(ws)
+        return ws.stacks.compactMap { s in
+            guard let front = s.first(where: { frames[$0] != nil }), let f = frames[front] else { return nil }
+            return Stack(windows: s, front: front, bar: CGRect(x: f.minX, y: f.minY - stackBar, width: f.width, height: stackBar))
+        }
     }
 
     /// Where the next tiled window would go on the current workspace, without adding one; nil when it would not
     /// tile there (no room in parked mode, or a window in fullscreen covers the workspace).
     /// `minSize` as in `windowAppeared`.
     public func nextTile(minSize: CGSize? = nil) -> CGRect? {
-        guard let ws = workspaces[currentWorkspace], !ws.free, ws.fullscreen == nil, !allowOverflow || fits(into: ws) else { return nil }
+        guard let ws = workspaces[currentWorkspace], !ws.free, ws.fullscreen == nil, !spills || fits(into: ws) else { return nil }
         let probe = WindowID.max
         // On a copy: the splits may turn to make room, and guesses may be dropped.
-        let before = (ws.tree.root, ws.tree.overflowing, minSizes, guessed)
+        let before = (ws.tree.root, ws.tree.overflowing, minSizes, guessed, ws.stacks, saved)
         ws.tree.root = ws.tree.root?.copy()
         guess(minSize, for: probe)
         insertTiled(probe, into: ws)
-        defer { (ws.tree.root, ws.tree.overflowing, minSizes, guessed) = before }
-        return ws.tree.frames(in: rect(of: ws), gap: gap)[probe]
+        defer { (ws.tree.root, ws.tree.overflowing, minSizes, guessed, ws.stacks, saved) = before }
+        return tileFrames(ws)[probe]
     }
 
     // MARK: - Events from the platform
@@ -166,7 +213,7 @@ public final class Engine {
         if floating {
             ws.floating.append(id)
             if let f = frame { floatFrames[id] = f }
-        } else if !allowOverflow || fits(into: ws) {
+        } else if !spills || fits(into: ws) {
             // Without another workspace to overflow to, a window tiles however small its tile gets (Hyprland).
             insertTiled(id, into: ws)
         } else if let other = roomyWorkspace(after: ws) {
@@ -191,13 +238,13 @@ public final class Engine {
 
     /// Turn a tiled window into a floating one at `frame` (title rules: playlists, inspectors, DevTools).
     public func makeFloating(_ id: WindowID, frame: CGRect) {
-        guard let n = home[id], n != 0, let ws = workspaces[n], ws.tree.contains(id) else { return }
-        ws.tree.remove(id, in: rect(of: ws), gap: gap)
+        guard let n = home[id], n != 0, let ws = workspaces[n], ws.front(of: id) != nil else { return }
+        removeTile(id, from: ws)
         ws.floating.append(id)
         ruled.insert(id)
         if ws.fullscreen == id { ws.fullscreen = nil }
         floatFrames[id] = frame
-        rejoinFloated(in: ws)
+        useRoom(in: ws)
     }
 
     public func fixedSize(of id: WindowID) -> CGSize? { return fixedSizes[id] }
@@ -215,7 +262,7 @@ public final class Engine {
     /// True when the layout changes because of it, so it has to be placed again.
     @discardableResult
     public func noteMinSize(_ id: WindowID, want: CGSize, got: CGSize, natural: (WindowID) -> CGRect? = { _ in nil }) -> Bool {
-        guard let n = home[id], n != 0, let ws = workspaces[n], ws.tree.contains(id) else { return false }
+        guard let n = home[id], n != 0, let ws = workspaces[n], ws.front(of: id) != nil else { return false }
         let tooWide = got.width > want.width + 8, tooHigh = got.height > want.height + 8
         guard tooWide || tooHigh else { return false }
         // Only the axis measured here changes. Forgetting the other one made each flip of a split look like it fits, so
@@ -230,13 +277,14 @@ public final class Engine {
         if !hasRoom(ws) {
             // Without overflow to another workspace (desktops mode) another arrangement of the same windows may hold
             // every minimum: flip splits before giving a window up. With overflow the window moves on instead.
-            if !allowOverflow, rearrange(ws) { return true }
+            if !spills, rearrange(ws) { return true }
             // Only what was measured makes a window float or leave.
             if dropGuesses(in: ws) { return true }
-            if !allowOverflow, overflowPair(ws) { return true }
+            if stackWhenFull, stackToFit(id, in: ws) { return true }
+            if !spills, overflowPair(ws) { return true }
             // Cannot sit beside its neighbours without overlapping them: move it to a workspace with room.
             if let other = roomyWorkspace(after: ws, needing: m) {
-                ws.tree.remove(id, in: rect(of: ws), gap: gap)
+                removeTile(id, from: ws)
                 if ws.lastFocused == id { ws.lastFocused = ws.tree.windows.last ?? ws.floating.last }
                 let target = ensure(other)
                 home[id] = other
@@ -247,12 +295,12 @@ public final class Engine {
             } else {
                 // Which window floats: the one asking for the largest share of the desktop, not whichever was measured
                 // last, so the others have the room.
-                let out = ws.tree.windows.filter { fixedSizes[$0] == nil }.max { share($0, of: area) < share($1, of: area) } ?? id
-                let tile = ws.tree.frames(in: area, gap: gap)[out]?.size ?? .zero
+                let out = ws.tiled.filter { fixedSizes[$0] == nil }.max { share($0, of: area) < share($1, of: area) } ?? id
+                let tile = ws.front(of: out).flatMap { tileFrames(ws)[$0] }?.size ?? .zero
                 let least = minSizes[out] ?? .zero
-                ws.tree.remove(out, in: rect(of: ws), gap: gap)
+                removeTile(out, from: ws)
                 if ws.lastFocused == out { ws.lastFocused = ws.tree.windows.last ?? ws.floating.last }
-                if allowOverflow { minSizes[out] = nil } else { floatedForRoom.insert(out) }
+                if spills { minSizes[out] = nil } else { floatedForRoom.insert(out) }
                 ws.floating.append(out)
                 ws.tree.overflowing = false
                 floatFrames[out] = natural(out) ?? centered(CGSize(width: max(tile.width, least.width),
@@ -302,7 +350,7 @@ public final class Engine {
     /// were any.
     private func dropGuesses(in ws: Workspace) -> Bool {
         var any = false
-        for id in ws.tree.windows {
+        for id in ws.tiled {
             guard let g = guessed.removeValue(forKey: id), g.width > 0 || g.height > 0, let m = minSizes[id] else { continue }
             minSizes[id] = CGSize(width: g.width > 0 ? 0 : m.width, height: g.height > 0 ? 0 : m.height)
             any = true
@@ -314,8 +362,9 @@ public final class Engine {
     /// share it. Left floating one would stay on top of neighbours that have room to spare (Quartet over Chrome after
     /// the App Store closed).
     private func rejoinFloated(in ws: Workspace) {
-        guard !allowOverflow, !ws.free else { return }
+        guard !spills, !ws.free else { return }
         for back in ws.floating where floatedForRoom.contains(back) {
+            if stackWhenFull, !hasSpot(for: back, in: ws) { continue }
             let before = (ws.tree.root, ws.tree.overflowing)
             ws.tree.root = ws.tree.root?.copy()
             place(back, into: ws)
@@ -350,7 +399,7 @@ public final class Engine {
 
     /// The next workspace (wrapping, same monitor) that can take one more window without overlap.
     private func roomyWorkspace(after ws: Workspace, needing m: CGSize = .zero) -> Int? {
-        guard allowOverflow else { return nil }
+        guard spills else { return nil }
         for step in 1...9 {
             let n = (ws.number - 1 + step) % 9 + 1
             guard n != ws.number, clampedMonitor(n) == ws.monitor else { continue }
@@ -365,8 +414,8 @@ public final class Engine {
 
     /// The app cannot get as small as its tile (minimum size): let it float at the size it insists on.
     public func floatTooBig(_ id: WindowID, actual: CGSize) {
-        guard let n = home[id], n != 0, let ws = workspaces[n], ws.tree.contains(id) else { return }
-        ws.tree.remove(id, in: rect(of: ws), gap: gap)
+        guard let n = home[id], n != 0, let ws = workspaces[n], ws.front(of: id) != nil else { return }
+        removeTile(id, from: ws)
         ws.floating.append(id)
         if ws.fullscreen == id { ws.fullscreen = nil }
         floatFrames[id] = centered(actual, on: ws.monitor)
@@ -415,6 +464,7 @@ public final class Engine {
             return
         }
         guard let n = home[id], let ws = workspaces[n], visible[ws.monitor] == n else { return }
+        bringToFront(id, in: ws)
         focused = id
         ws.lastFocused = id
         if currentWorkspace != n {
@@ -440,7 +490,7 @@ public final class Engine {
             out.workspaces[ws.number] = SavedLayout.Workspace(
                 tiles: ws.tree.saved,
                 floating: ws.floating.filter { !ruled.contains($0) }.map { .init(id: $0, frame: floatFrames[$0], forRoom: floatedForRoom.contains($0)) },
-                free: ws.free)
+                free: ws.free, stacks: ws.stacks.isEmpty ? nil : ws.stacks)
         }
         if allowOverflow { out.current = currentWorkspace }
         return out
@@ -463,8 +513,9 @@ public final class Engine {
             if f.forRoom { floatedForRoom.insert(id) }
         } else {
             if let f = fixedSize { fixedSizes[id] = f }
+            if rejoinedStack(id, on: n, in: ws) { return true }
             // None of its neighbours is back yet but other windows are: an ordinary new tile.
-            if let t = was.tiles, !ws.tree.restore(id, from: t) { place(id, into: ws) }
+            if let t = saved.workspaces[n]?.tiles, !ws.tree.restore(id, from: t) { place(id, into: ws) }
         }
         if ws.all.count == 1 { ws.free = was.free }
         home[id] = n
@@ -513,6 +564,7 @@ public final class Engine {
         }
         guard let n = home[id], let ws = workspaces[n] else { return }
         switchWorkspace(n)
+        bringToFront(id, in: ws)
         focused = id
         ws.lastFocused = id
     }
@@ -685,11 +737,11 @@ public final class Engine {
             floatFrames[id] = nil
             insertTiled(id, into: ws)
         } else if let f = tiledFrames()[id] {
-            ws.tree.remove(id, in: rect(of: ws), gap: gap)
+            removeTile(id, from: ws)
             ws.floating.append(id)
             floatFrames[id] = f.insetBy(dx: 24, dy: 24)
             if ws.fullscreen == id { ws.fullscreen = nil }
-            rejoinFloated(in: ws)
+            useRoom(in: ws)
         }
     }
 
@@ -699,10 +751,10 @@ public final class Engine {
         guard let ws = workspaces[currentWorkspace] else { return }
         if ws.free {
             ws.free = false
-            for id in ws.tree.windows { floatFrames[id] = nil }
+            for id in ws.tiled { floatFrames[id] = nil }
         } else {
             // Where each window is now, so it stays there (and comes back there after a workspace switch).
-            for (id, f) in ws.tree.frames(in: rect(of: ws), gap: gap) { floatFrames[id] = f }
+            for (id, f) in windowFrames(ws) { floatFrames[id] = f }
             if let fs = ws.fullscreen { floatFrames[fs] = monitors[ws.monitor].frame }
             ws.fullscreen = nil
             ws.free = true
@@ -725,7 +777,7 @@ public final class Engine {
                 for id in ws.all { out[id] = .hidden(monitor: ws.monitor) }
                 continue
             }
-            if !ws.free { for (id, f) in ws.tree.frames(in: rect(of: ws), gap: gap) { out[id] = .frame(f) } }
+            if !ws.free { for (id, f) in windowFrames(ws) { out[id] = .frame(f) } }
             // On a free workspace every window floats; one without a known frame (opened meanwhile) is left alone.
             for id in ws.free ? ws.all : ws.floating {
                 guard var f = floatFrames[id] else { continue }
@@ -752,7 +804,7 @@ public final class Engine {
     public func overviewPlan() -> [WindowID: CGRect] {
         var out = [WindowID: CGRect]()
         for ws in workspaces.values {
-            if !ws.free { for (id, f) in ws.tree.frames(in: rect(of: ws), gap: gap) { out[id] = f } }
+            if !ws.free { for (id, f) in windowFrames(ws) { out[id] = f } }
             for id in ws.free ? ws.all : ws.floating { if let f = floatFrames[id] { out[id] = f } }
         }
         return out
@@ -800,10 +852,15 @@ public final class Engine {
     private func ensure(_ n: Int) -> Workspace {
         if let ws = workspaces[n] { return ws }
         let ws = Workspace(number: n, monitor: clampedMonitor(n))
-        ws.tree.minSize = { [unowned self] id in self.fixedSizes[id] ?? self.minSizes[id] ?? .zero }
+        ws.tree.minSize = { [unowned self, unowned ws] id in self.leastTile(id, in: ws) }
         ws.tree.maxSize = { [unowned self] id in self.fixedSizes[id] ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity) }
         ws.tree.hasMaxSizes = { [unowned self] in !self.fixedSizes.isEmpty }
-        ws.tree.gridFit = { [unowned self] id, tile in self.gridFits[id]?.first { $0.tile == tile }?.fit }
+        ws.tree.gridFit = { [unowned self, unowned ws] id, tile in
+            // Known by the window's own size, which in a stack is the tile without the tabs.
+            let bar = ws.stack(of: id) == nil ? 0 : self.stackBar
+            return self.gridFits[id]?.first { $0.tile == CGSize(width: tile.width, height: tile.height - bar) }
+                .map { CGSize(width: $0.fit.width, height: $0.fit.height + bar) }
+        }
         ws.tree.hasGridFits = { [unowned self] in !self.gridFits.isEmpty }
         workspaces[n] = ws
         if visible[ws.monitor] == nil { visible[ws.monitor] = n }
@@ -815,10 +872,20 @@ public final class Engine {
     }
 
     /// Put a window among the tiles. When the known minimum sizes do not fit then, the others make room at once (desktops
-    /// mode) instead of after the window has been drawn in a tile that is too small.
+    /// mode) instead of after the window has been drawn in a tile that is too small. With `stackWhenFull` a window
+    /// without room for a tile of its own goes on top of the focused one.
     private func insertTiled(_ id: WindowID, into ws: Workspace) {
+        if stackWhenFull, fixedSizes[id] == nil, !ws.tree.isEmpty, !hasSpot(for: id, in: ws), putOnStack(id, in: ws) { return }
+        let before = (ws.tree.root, ws.tree.overflowing)
+        if stackWhenFull { ws.tree.root = ws.tree.root?.copy() }
         place(id, into: ws)
-        if hasRoom(ws) || (!allowOverflow && rearrange(ws)) { ws.tree.overflowing = false; return }
+        if hasRoom(ws) || (!spills && rearrange(ws)) { ws.tree.overflowing = false; return }
+        if stackWhenFull, fixedSizes[id] == nil {
+            let placed = (ws.tree.root, ws.tree.overflowing)
+            (ws.tree.root, ws.tree.overflowing) = before
+            if putOnStack(id, in: ws) { return }
+            (ws.tree.root, ws.tree.overflowing) = placed
+        }
         _ = dropGuesses(in: ws)
         if ws.tree.windows.count > 2 { ws.tree.overflowing = false }   // only ever two windows run past the edge
     }
@@ -829,11 +896,157 @@ public final class Engine {
     }
 
     private func detach(_ id: WindowID, from ws: Workspace) {
-        ws.tree.remove(id, in: rect(of: ws), gap: gap)
+        let next = removeTile(id, from: ws)
         ws.floating.removeAll { $0 == id }
         if ws.fullscreen == id { ws.fullscreen = nil }
-        if ws.lastFocused == id { ws.lastFocused = ws.tree.windows.last ?? ws.floating.last }
+        if ws.lastFocused == id { ws.lastFocused = next ?? ws.tree.windows.last ?? ws.floating.last }
         floatedForRoom.remove(id)
+        useRoom(in: ws)
+    }
+
+    // MARK: - Stacks
+
+    /// Every tiled window with its frame; those of a stack share one.
+    private func windowFrames(_ ws: Workspace) -> [WindowID: CGRect] {
+        var out = tileFrames(ws)
+        for s in ws.stacks {
+            guard let f = s.lazy.compactMap({ out[$0] }).first else { continue }
+            for id in s { out[id] = f }
+        }
+        return out
+    }
+
+    /// The smallest tile for `id`; for a stack one that holds each of its windows and the tabs.
+    private func leastTile(_ id: WindowID, in ws: Workspace) -> CGSize {
+        func own(_ w: WindowID) -> CGSize { return fixedSizes[w] ?? minSizes[w] ?? .zero }
+        guard let s = ws.stack(of: id) else { return own(id) }
+        let most = s.map(own).reduce(CGSize.zero) { CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height)) }
+        return CGSize(width: most.width, height: most.height + stackBar)
+    }
+
+    /// Can a tile be split for `id` without a half below `minTile`?
+    private func hasSpot(for id: WindowID, in ws: Workspace) -> Bool {
+        return ws.tree.hasSpot(for: fixedSizes[id] ?? minSizes[id] ?? .zero, in: rect(of: ws), gap: gap, minTile: minTile)
+    }
+
+    /// `id`, which has no tile, goes on top of the focused tile, or of another one where the minimum sizes do not fit
+    /// there. False when no tile can take it.
+    private func putOnStack(_ id: WindowID, in ws: Workspace) -> Bool {
+        let focus = ws.lastFocused.flatMap { ws.front(of: $0) } ?? ws.tree.windows.last
+        // A window with a size of its own (`tileFixedApps`) shares its tile with nobody.
+        let targets = ([focus].compactMap { $0 } + ws.tree.windows.filter { $0 != focus }).filter { fixedSizes[$0] == nil }
+        for t in targets {
+            let before = (ws.tree.root, ws.tree.overflowing, ws.stacks, saved)
+            ws.tree.root = ws.tree.root?.copy()
+            if let i = ws.stacks.firstIndex(where: { $0.contains(t) }) { ws.stacks[i].append(id) } else { ws.stacks.append([t, id]) }
+            showInTree(id, insteadOf: t, in: ws)
+            if hasRoom(ws) || rearrange(ws) {
+                ws.tree.overflowing = false
+                if ws.fullscreen == t { ws.fullscreen = nil }
+                return true
+            }
+            (ws.tree.root, ws.tree.overflowing, ws.stacks, saved) = before
+        }
+        return false
+    }
+
+    /// `id` turned out not to fit beside its neighbours: it gives up its tile and shares one of theirs.
+    private func stackToFit(_ id: WindowID, in ws: Workspace) -> Bool {
+        guard fixedSizes[id] == nil, ws.stack(of: id) == nil, ws.tree.windows.count > 1 else { return false }
+        let before = (ws.tree.root, ws.tree.overflowing)
+        ws.tree.root = ws.tree.root?.copy()
+        ws.tree.remove(id, in: rect(of: ws), gap: gap)
+        let front = ws.lastFocused
+        if putOnStack(id, in: ws) {
+            // It was measured in the background: the window in use stays on top.
+            if let f = front, f != id { bringToFront(f, in: ws) }
+            return true
+        }
+        (ws.tree.root, ws.tree.overflowing) = before
+        return false
+    }
+
+    private func showInTree(_ id: WindowID, insteadOf front: WindowID, in ws: Workspace) {
+        ws.tree.leaf(of: front)?.window = id
+        // Windows of an earlier run that are still to come find their place by the names in the saved arrangement.
+        if !awaited.isEmpty, let t = saved.workspaces[ws.number]?.tiles {
+            saved.workspaces[ws.number]?.tiles = t.renaming(front, to: id)
+        }
+    }
+
+    /// Show `id` in its stack. Nothing to do for any other window.
+    private func bringToFront(_ id: WindowID, in ws: Workspace) {
+        guard let front = ws.front(of: id), front != id else { return }
+        showInTree(id, insteadOf: front, in: ws)
+        if ws.fullscreen == front { ws.fullscreen = nil }
+    }
+
+    /// The window of a stack that is really on top, as the window server draws it: the tabs follow it. Not for the
+    /// focused stack, whose front is the focused window.
+    public func noteOnTop(_ id: WindowID) {
+        guard let n = home[id], let ws = workspaces[n], let s = ws.stack(of: id), !s.contains(where: { $0 == focused }) else { return }
+        bringToFront(id, in: ws)
+        if let last = ws.lastFocused, s.contains(last) { ws.lastFocused = id }
+    }
+
+    /// The next window of the focused stack comes to the front. False when the focused window is in none.
+    @discardableResult
+    public func nextInStack() -> Bool {
+        guard let id = focused, let ws = workspaces[currentWorkspace], home[id] == ws.number, !ws.free,
+              let s = ws.stack(of: id), let i = s.firstIndex(of: id) else { return false }
+        let next = s[(i + 1) % s.count]
+        bringToFront(next, in: ws)
+        focused = next
+        ws.lastFocused = next
+        return true
+    }
+
+    /// Take `id` out of the tiles. In a stack the others keep the tile; returns the one in front then.
+    @discardableResult
+    private func removeTile(_ id: WindowID, from ws: Workspace) -> WindowID? {
+        guard let i = ws.stacks.firstIndex(where: { $0.contains(id) }), let k = ws.stacks[i].firstIndex(of: id) else {
+            ws.tree.remove(id, in: rect(of: ws), gap: gap)
+            return nil
+        }
+        let wasFront = ws.tree.contains(id)
+        ws.stacks[i].remove(at: k)
+        let rest = ws.stacks[i], next = rest[max(0, k - 1)]
+        if rest.count < 2 { ws.stacks.remove(at: i) }
+        if wasFront { showInTree(next, insteadOf: id, in: ws) }
+        return ws.front(of: next)
+    }
+
+    /// Room became free: stacked windows get tiles of their own again, the oldest first, then the floating ones.
+    private func useRoom(in ws: Workspace) {
+        while !ws.free, let s = ws.stacks.first(where: { s in s.contains { !ws.tree.contains($0) && hasSpot(for: $0, in: ws) } }),
+              let id = s.first(where: { !ws.tree.contains($0) && hasSpot(for: $0, in: ws) }) {
+            let before = (ws.tree.root, ws.tree.overflowing, ws.stacks, saved)
+            ws.tree.root = ws.tree.root?.copy()
+            removeTile(id, from: ws)
+            place(id, into: ws)
+            guard hasRoom(ws) || rearrange(ws) else {
+                (ws.tree.root, ws.tree.overflowing, ws.stacks, saved) = before
+                break
+            }
+        }
         rejoinFloated(in: ws)
+    }
+
+    /// A window of a restored stack: on top of those that are back already, or in the stack's tile as the first one.
+    private func rejoinedStack(_ id: WindowID, on n: Int, in ws: Workspace) -> Bool {
+        guard let s = saved.workspaces[n]?.stacks?.first(where: { $0.contains(id) }), let t = saved.workspaces[n]?.tiles,
+              let front = s.first(where: { t.windows.contains($0) }) else { return false }
+        let here = s.filter { home[$0] == n && ws.front(of: $0) != nil }
+        guard let mate = here.first, let shown = ws.front(of: mate) else {
+            if front != id { saved.workspaces[n]?.tiles = t.renaming(front, to: id) }
+            return false   // the first one back takes the tile the usual way
+        }
+        home[id] = n
+        let members = ws.stack(of: mate) ?? [mate]
+        ws.stacks.removeAll { $0.contains(mate) }
+        let all = members + [id]
+        ws.stacks.append(s.filter { all.contains($0) } + all.filter { !s.contains($0) })
+        if ws.lastFocused == nil { ws.lastFocused = shown }
+        return true
     }
 }

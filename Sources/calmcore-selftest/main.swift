@@ -1192,8 +1192,170 @@ do {
           "more purgeable than internal pages does not underflow")
     check(SystemLoad.cpuLevel(0.89) == .normal && SystemLoad.cpuLevel(0.9) == .warning, "the processor warns from 90 %")
     check([1, 2, 4].map { SystemLoad.memoryLevel(pressure: $0) } == [.normal, .warning, .critical], "memory follows the kernel's pressure")
+    check([21, 20, 10].map { SystemLoad.batteryLevel(percent: $0, charging: false) } == [.normal, .warning, .critical]
+          && SystemLoad.batteryLevel(percent: 5, charging: true) == .normal, "the battery warns from 20 %, not while it charges")
     check(SystemLoad.diskLevel(free: 10, total: 100) == .normal && SystemLoad.diskLevel(free: 9, total: 100) == .warning
           && SystemLoad.diskLevel(free: 4, total: 100) == .critical && SystemLoad.diskLevel(free: 0, total: 0) == .normal, "disk space warns below 10 % and 5 %")
+}
+
+// stacks (`stackWhenFull`): a window without room shares a tile instead of shrinking the others
+do {
+    let area = CGRect(x: 0, y: 33, width: 1512, height: 949)
+    func desktop(_ count: Int = 0) -> Engine {
+        let e = Engine(monitors: [Monitor(id: 0, frame: area)])
+        (e.gap, e.outerGap, e.allowOverflow, e.stackWhenFull) = (0, 0, false, true)
+        e.minTile = CGSize(width: 700, height: 440)
+        for id in 0..<count { e.windowAppeared(WindowID(id + 1), floating: false) }
+        return e
+    }
+    let e = desktop(4)
+    check(e.stacks().isEmpty && e.tiledFrames().count == 4, "four windows have a tile each")
+    let four = e.plan(), next = e.nextTile()
+    check(e.plan() == four && e.stacks().isEmpty, "asking for the next tile stacks nothing")
+    e.windowAppeared(5, floating: false)
+    check(frame(e.plan()[5]) == next, "nextTile names the place on the stack")
+    let st = e.stacks()
+    check(st.count == 1 && st.first?.windows == [4, 5] && st.first?.front == 5, "the fifth goes on top of the focused one")
+    check(e.tiledFrames().count == 4 && e.tiledFrames()[4] == nil, "the covered window is no neighbour of its own")
+    let old = frame(four[4])!, now = frame(e.plan()[5])!
+    check(now == CGRect(x: old.minX, y: old.minY + 26, width: old.width, height: old.height - 26), "the tabs take the top of the tile")
+    check(st.first?.bar == CGRect(x: old.minX, y: old.minY, width: old.width, height: 26), "and nothing of the neighbours")
+    check(e.plan()[4] == e.plan()[5], "the covered window has the same frame")
+    check((1...3).allSatisfy { e.plan()[WindowID($0)] == four[WindowID($0)] }, "the other tiles stay as they are")
+    check(!e.isFloating(4) && Set(e.windows(in: 1)) == [1, 2, 3, 4, 5] && e.windows(in: 1).count == 5, "nobody is lost")
+    check(e.nextInStack() && e.focused == 4 && e.stacks().first?.front == 4 && e.stacks().first?.windows == [4, 5], "the key brings the next one up, the tabs keep their order")
+    check(e.nextInStack() && e.focused == 5, "and goes round")
+    e.setFocused(4)
+    check(e.stacks().first?.front == 4, "focusing a covered window (Cmd+Tab) brings it up")
+    e.setFocused(1)
+    check(!e.nextInStack() && e.focused == 1, "no stack, no change")
+    e.windowGone(2)
+    check(e.stacks().isEmpty && e.tiledFrames().count == 4, "a closed neighbour gives the stacked window a tile again")
+
+    let c = desktop(6)
+    check(c.stacks().first?.windows == [4, 5, 6], "a stack grows")
+    c.windowGone(6)
+    check(c.focused == 5 && c.stacks().first?.front == 5, "closing the front one shows and focuses the one beside it")
+    c.setFocused(4)
+    c.windowGone(5)
+    check(c.stacks().isEmpty && c.focused == 4 && frame(c.plan()[4]) == old, "a stack of one is an ordinary tile")
+
+    let m = desktop(5)
+    m.moveFocused(toWorkspace: 2)
+    check(m.stacks().isEmpty && m.windows(in: 2) == [5] && m.focused == 4, "a stacked window can move to another workspace")
+    let f = desktop(5)
+    f.toggleFloating()
+    check(f.isFloating(5) && f.stacks().isEmpty && f.tiledFrames().count == 4, "and float")
+    f.toggleFloating()
+    check(!f.isFloating(5) && f.stacks().count == 1, "and come back")
+    let full = desktop(5)
+    full.toggleFullscreen()
+    check(full.stacks().isEmpty && frame(full.plan()[5]) == area, "no tabs over a fullscreen window")
+    full.nextInStack()
+    check(full.currentFullscreen == nil && full.focused == 4, "the next one is not hidden behind it")
+    let s = desktop(5)
+    s.setFocused(5)
+    let before = s.tiledFrames()
+    s.swap(before[5]?.minX == 0 ? .right : .left)
+    check(s.stacks().first?.windows == [4, 5] && s.tiledFrames()[5]?.minX == 756 - (before[5]?.minX ?? 0), "a stack swaps as a whole")
+
+    // minimums: a pair that fits in no arrangement stacks instead of running past the edge
+    let p = desktop(2)
+    check(p.noteMinSize(2, want: CGSize(width: 756, height: 949), got: CGSize(width: 1120, height: 949)), "a minimum beside a neighbour is news")
+    check(p.noteMinSize(1, want: CGSize(width: 392, height: 949), got: CGSize(width: 1000, height: 949)), "so is the neighbour's")
+    _ = p.noteMinSize(2, want: CGSize(width: 1512, height: 475), got: CGSize(width: 1512, height: 772))
+    _ = p.noteMinSize(1, want: CGSize(width: 1512, height: 177), got: CGSize(width: 1512, height: 600))
+    check(p.stacks().first.map { Set($0.windows) } == [1, 2] && p.tiledFrames().values.first?.width == 1512, "two that fit nowhere share the whole desktop")
+    check(p.stacks().first?.front == 2, "with the one in use on top")
+
+    let top = desktop(5)
+    top.setFocused(1)
+    top.noteOnTop(4)
+    check(top.stacks().first?.front == 4 && top.focused == 1, "the tabs follow the window that is really on top")
+    top.setFocused(5)
+    top.noteOnTop(4)
+    check(top.stacks().first?.front == 5, "but not against the focus")
+
+    // off by default, and never beside a rule that is off
+    let zero = desktop()
+    zero.minTile = .zero
+    for id in 1...8 { zero.windowAppeared(WindowID(id), floating: false) }
+    check(zero.stacks().isEmpty && zero.tiledFrames().count == 8, "without a minTile nothing stacks")
+
+    // a restart, the windows appearing in any order
+    let kept = try! JSONDecoder().decode(SavedLayout.self, from: JSONEncoder().encode(desktop(6).layout()))
+    for order in [[1, 2, 3, 4, 5, 6], [6, 5, 4, 3, 2, 1], [5, 1, 6, 2, 4, 3]] as [[WindowID]] {
+        let r = desktop()
+        r.restore(kept)
+        for id in order { r.windowAppeared(id, floating: false) }
+        check(r.stacks().first?.windows == [4, 5, 6] && r.tiledFrames().count == 4, "the stack survives a restart (\(order))")
+        check((1...3).allSatisfy { r.plan()[WindowID($0)] == four[WindowID($0)] }, "and so do the tiles around it (\(order))")
+    }
+    let fewer = kept.keeping { $0 != 6 }
+    let q = desktop()
+    q.restore(fewer)
+    for id in [1, 2, 3, 4, 5] as [WindowID] { q.windowAppeared(id, floating: false) }
+    check(q.stacks().first?.windows == [4, 5] && (1...3).allSatisfy { q.plan()[WindowID($0)] == four[WindowID($0)] }, "a front window that is gone leaves its tile to the others")
+    let oldFile = #"{"workspaces":{"1":{"tiles":{"window":{"_0":7}},"floating":[],"free":false}}}"#
+    check((try? JSONDecoder().decode(SavedLayout.self, from: Data(oldFile.utf8)))?.windows == [7], "a file from before there were stacks still loads")
+}
+
+// random windows with stacks: nobody is lost, tiles never overlap, none is below the smallest size
+do {
+    var seed: UInt64 = 0x57ac
+    func rnd(_ n: Int) -> Int {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Int((seed >> 33) % UInt64(n))
+    }
+    var lost = 0, overlapping = 0, small = 0, unfocused = 0, unsettled = 0, broken = 0
+    for run in 0..<80 {
+        let e = Engine(monitors: [Monitor(id: 0, frame: CGRect(x: 0, y: 0, width: 1512, height: 949))])
+        (e.gap, e.outerGap, e.allowOverflow, e.stackWhenFull) = (CGFloat(run % 2 * 8), CGFloat(run % 2 * 8), run % 3 == 0, true)
+        e.minTile = CGSize(width: 700, height: 440)
+        var mins = [WindowID: CGSize](), next: WindowID = 1
+        for _ in 0..<40 {
+            let ids = mins.keys.sorted()
+            switch rnd(8) {
+            case 0...3 where mins.count < 9, 0...7 where mins.isEmpty:
+                // Half of the runs with apps that insist on a size.
+                mins[next] = run % 4 < 2 ? .zero : CGSize(width: 200 + rnd(8) * 100, height: 150 + rnd(6) * 80)
+                e.windowAppeared(next, floating: false, minSize: rnd(2) == 0 ? mins[next] : nil)
+                next += 1
+            case 4: e.setFocused(ids[rnd(ids.count)])
+            case 5: e.nextInStack()
+            case 6: e.swap([.left, .right, .up, .down][rnd(4)])
+            default:
+                let gone = ids[rnd(ids.count)]
+                e.windowGone(gone)
+                mins[gone] = nil
+            }
+            func frames() -> [(WindowID, CGRect)] {
+                let plan = e.plan()
+                return mins.keys.sorted().compactMap { id in e.isFloating(id) ? nil : frame(plan[id]).map { (id, $0) } }
+            }
+            var rounds = 0
+            while e.tiledFrames().count > 1, let (id, f) = frames().first(where: { $0.1.width + 8 < mins[$0.0]!.width || $0.1.height + 8 < mins[$0.0]!.height }) {
+                if !e.noteMinSize(id, want: f.size, got: CGSize(width: max(f.width, mins[id]!.width), height: max(f.height, mins[id]!.height))) { break }
+                rounds += 1
+                if rounds > 60 { unsettled += 1; break }
+            }
+            if Set(e.windows(in: 1)) != Set(mins.keys) || e.windows(in: 1).count != mins.count { lost += 1 }
+            let tiles = Array(e.tiledFrames().values)
+            for i in 0..<tiles.count { for j in (i + 1)..<max(tiles.count, i + 1) {
+                let o = tiles[i].intersection(tiles[j])
+                if o.width > 0.5 && o.height > 0.5 { overlapping += 1 }
+            } }
+            if run % 4 < 2 { small += tiles.filter { $0.width < 700 || $0.height < 440 - 26 }.count }
+            if let f = e.focused, !e.isFloating(f), e.tiledFrames()[f] == nil { unfocused += 1 }
+            if e.stacks().contains(where: { $0.windows.count < 2 || !$0.windows.contains($0.front) }) { broken += 1 }
+        }
+    }
+    check(lost == 0, "random stacks: every window stays once (\(lost) steps not)")
+    check(overlapping == 0, "random stacks: tiles never overlap (\(overlapping) pairs)")
+    check(small == 0, "random stacks: no tile below minTile (\(small))")
+    check(unfocused == 0, "random stacks: the focused window is never a covered one (\(unfocused) steps)")
+    check(unsettled == 0, "random stacks: minimums settle (\(unsettled) steps not)")
+    check(broken == 0, "random stacks: no stack of one (\(broken) steps)")
 }
 
 if failures == 0 {

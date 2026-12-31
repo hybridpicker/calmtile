@@ -285,6 +285,25 @@ public final class DwindleTree {
         return split
     }
 
+    /// Can the tile `f` of `w` be split along `axis` with both halves at least `minTile` and the known minimums?
+    private func holdsTwo(_ w: WindowID, _ f: CGRect, _ axis: Axis, new: CGSize, gap: CGFloat, minTile: CGSize) -> Bool {
+        let least = minSize(w)
+        switch axis {
+        case .horizontal: return max(least.width, minTile.width) + gap + max(new.width, minTile.width) <= f.width
+        case .vertical: return max(least.height, minTile.height) + gap + max(new.height, minTile.height) <= f.height
+        }
+    }
+
+    /// Is there a tile that `insert` can split for a window of at least `new` without going below `minTile`? Always
+    /// where the rule does not apply: without a `minTile`, on an empty tree, and beside nothing but fixed-size windows.
+    func hasSpot(for new: CGSize, in rect: CGRect, gap: CGFloat, minTile: CGSize) -> Bool {
+        guard minTile.width > 0 || minTile.height > 0 else { return true }
+        let tiles = frames(in: rect, gap: gap).filter { !isFixed($0.key) }
+        return tiles.isEmpty || tiles.contains { w, f in
+            [Axis.horizontal, .vertical].contains { holdsTwo(w, f, $0, new: new, gap: gap, minTile: minTile) }
+        }
+    }
+
     /// Where a new window goes when halving `focused` along its longer side would leave a tile too small to use:
     /// `focused` split the other way, else the largest other tile with room for two. When no tile has room, the
     /// largest one is split, so tiles shrink evenly instead of the newest ones to slivers. Nil: split `focused` as usual.
@@ -293,13 +312,7 @@ public final class DwindleTree {
         guard minTile.width > 0 || minTile.height > 0, let own = frames[focused] else { return nil }
         func longer(_ f: CGRect) -> Axis { return f.width >= f.height ? .horizontal : .vertical }
         func other(_ a: Axis) -> Axis { return a == .horizontal ? .vertical : .horizontal }
-        func hasRoom(_ w: WindowID, _ f: CGRect, _ axis: Axis) -> Bool {
-            let least = minSize(w)
-            switch axis {
-            case .horizontal: return max(least.width, minTile.width) + gap + max(new.width, minTile.width) <= f.width
-            case .vertical: return max(least.height, minTile.height) + gap + max(new.height, minTile.height) <= f.height
-            }
-        }
+        func hasRoom(_ w: WindowID, _ f: CGRect, _ axis: Axis) -> Bool { return holdsTwo(w, f, axis, new: new, gap: gap, minTile: minTile) }
         if hasRoom(focused, own, longer(own)) { return nil }
         if hasRoom(focused, own, other(longer(own))) { return (focused, other(longer(own))) }
         func area(_ f: CGRect) -> CGFloat { return f.width * f.height }

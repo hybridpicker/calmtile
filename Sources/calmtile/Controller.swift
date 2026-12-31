@@ -13,6 +13,7 @@ final class Controller {
     private let backdrop = BackdropOverlay()
     private let cornerMasks = CornerMasks()
     private let bar = TopBar()
+    private let stackTabs = StackTabs()
     private let menuBarStrip = MenuBarStrip()
     private let statusBlock = StatusBlock()
     private let systemStats = SystemStats()
@@ -148,6 +149,7 @@ final class Controller {
         launcher.provider = { [weak self] appsOnly in self?.launcherItems(appsOnly: appsOnly) ?? [] }
         Apps.refresh()   // warm the application list before the first ⌘Space
         launcher.onClose = { [weak self] in self?.focusEngineChoice() }
+        stackTabs.onSelect = { [weak self] id in self?.menuSelect(id) }
         bar.onWorkspace = { [weak self] n in self?.goTo(n) }
         hotkeys.handler = { [weak self] action, late in self?.handle(action, late: late) ?? false }
         secureKeys.handler = { [weak self] action in _ = self?.handle(action) }
@@ -229,6 +231,7 @@ final class Controller {
         engine.gap = config.gap
         engine.outerGap = config.outerGap
         engine.minTile = CGSize(width: config.minTileWidth, height: config.minTileHeight)
+        engine.stackWhenFull = config.stackWhenFull
         let n = config.mainWorkspaces
         engine.preferredMonitor = config.useSpaces ? { _ in 0 } : { $0 <= n ? 0 : 1 }
         engine.allowOverflow = !config.useSpaces
@@ -240,6 +243,7 @@ final class Controller {
         border.inside = config.gap < config.borderWidth
         border.radius = config.borderRadius
         statusBlock.systemItems = config.systemStatus
+        statusBlock.quiet = config.menuBarStatusQuiet
         statusBlock.onClick = { [weak self] part, corner in self?.openStatusMenu(part, at: corner) }
         systemStats.onChange = { [weak self] in self?.statusBlock.system = $0 }
         systemStats.setRunning(!config.systemStatus.isEmpty)
@@ -707,6 +711,7 @@ final class Controller {
         timed("placing windows", limit: 1.0) { Profile.phase("place") { applyPlan() } }
         Profile.phase("border") { updateBorder() }
         updateBackdrop()
+        updateStackTabs(settled: CACurrentMediaTime() - lastAction > 0.6)
         updateBar()
         updateStatus()
         if drag == nil { saveLayout() }
@@ -941,6 +946,51 @@ final class Controller {
         }
     }
 
+    /// The tabs above stacked windows (`stackWhenFull`). `settled` (from the tick): no key was pressed just now, so the
+    /// order of the windows on screen is what the user sees and the tabs follow it.
+    private func updateStackTabs(settled: Bool = false) {
+        let n = engine.currentWorkspace
+        if config.useSpaces {
+            // During a switch the panels slide with their desktop; nothing is opened on the one being left.
+            guard Spaces.activeNumber() == n, Spaces.shownSpaces().count <= 1 else { return }
+        } else {
+            stackTabs.hideAll(except: n)
+        }
+        guard !paused, !overview, !engine.stacks().isEmpty else { stackTabs.hide(on: n); return }
+        // Every window on screen, front to back: which of a stack is on top, and whether something lies over the tabs.
+        var order = [(id: WindowID, frame: CGRect)]()
+        let me = Int(getpid())
+        for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        where (w["kCGWindowOwnerPID"] as? Int) != me && (w["kCGWindowLayer"] as? Int) == 0 && ((w["kCGWindowAlpha"] as? Double) ?? 1) > 0 {
+            guard let id = w["kCGWindowNumber"] as? Int, let b = w["kCGWindowBounds"] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: b) else { continue }
+            order.append((WindowID(id), r))
+        }
+        if settled {
+            for s in engine.stacks() {
+                if let top = order.first(where: { s.windows.contains($0.id) })?.id, top != s.front { engine.noteOnTop(top) }
+            }
+        }
+        var counts = [pid_t: Int]()
+        let strips = engine.stacks().compactMap { s -> StackTabs.Strip? in
+            if let d = drag?.id ?? nativeDrag ?? nativeResize?.id, s.windows.contains(d) { return nil }
+            // A floating window over the tabs: they sit above normal windows and would cut into it.
+            let over = order.prefix { !s.windows.contains($0.id) }
+            guard !over.contains(where: { $0.frame.intersection(s.bar).width > 1 && $0.frame.intersection(s.bar).height > 1 }) else { return nil }
+            let pids = s.windows.map { known[$0]?.pid ?? 0 }
+            counts = [:]
+            let tabs = zip(s.windows, pids).compactMap { id, pid -> StackTabs.Tab? in
+                guard let w = known[id] else { return nil }
+                counts[pid, default: 0] += 1
+                let name = Apps.name(of: NSRunningApplication(processIdentifier: pid)) ?? w.bundleID
+                // Two windows of one app are told apart by a number, not by their titles.
+                return StackTabs.Tab(id: id, name: pids.filter { $0 == pid }.count > 1 ? "\(name) \(counts[pid]!)" : name, pid: pid)
+            }
+            return StackTabs.Strip(tabs: tabs, front: s.front, frame: s.bar)
+        }
+        stackTabs.show(strips, on: n)
+    }
+
     /// `cornerMasks`: the backdrop's colour over each tile's corners. Not while a window is pulled (the masks would
     /// stay behind), over calmtile's fullscreen window, or while paused (no tick moves them then). A corner that
     /// another window lies over is skipped: the mask sits above normal windows and would cut into that one.
@@ -1160,6 +1210,8 @@ final class Controller {
         // Without a colour of its own the backdrop takes the menu bar's, so the filled corners match the strip above.
         backdrop.color = NSColor(hex: config.backdropColor ?? config.menuBarBackground ?? theme.background) ?? .black
         cornerMasks.color = backdrop.color
+        stackTabs.background = backdrop.color
+        stackTabs.accent = NSColor(hex: theme.accent) ?? .white
         updateBackdrop()
         updateMenuBarStrip()
         bar.configure(background: NSColor(hex: config.barBackground) ?? .black,
@@ -1255,6 +1307,7 @@ final class Controller {
         act("Toggle fullscreen", .toggleFullscreen)
         act("Flip split", .toggleSplit)
         act("Balance tiles", .balance)
+        act("Next window in the stack", .stackNext)
         act("Close window", .close)
         act("Reload config", .reload)
         act("Pause / resume tiling", .togglePause)
@@ -1631,6 +1684,13 @@ final class Controller {
             engine.balance()
             applyPlan()
             updateBorder()
+        case .stackNext:
+            // Not in a stack: hand the key back.
+            guard engine.nextInStack() else { return false }
+            applyPlan()
+            focusEngineChoice()
+            updateStackTabs()
+            updateBorder()
         case .close:
             if let id = engine.focused, let w = known[id] { Windows.close(w) }
         case .moveWorkspaceToMonitor:
@@ -1795,6 +1855,7 @@ final class Controller {
         engine.activate(id)
         applyPlan()
         focusEngineChoice()
+        updateStackTabs()
         updateBorder()
     }
 
@@ -1803,6 +1864,7 @@ final class Controller {
 
     private func togglePaused() {
         paused.toggle()
+        updateStackTabs()
         updateBackdrop()   // the corner masks go while paused: no tick moves them along with the windows
         updateLauncherKeys()
         updateSpotlight()
@@ -1874,13 +1936,32 @@ final class Controller {
         updateStatus()
     }
 
+    /// The workspaces for the quiet status block: those that exist (desktops mode), else those in use.
+    private func workspaceDots() -> StatusBlock.Dots {
+        let cur = engine.currentWorkspace
+        let dots = (1...max(cur, config.workspaceCount)).compactMap { n -> StatusBlock.Dots.Dot? in
+            let occupied = !engine.windows(in: n).isEmpty
+            guard n == cur || (config.useSpaces ? Spaces.exists(n) : occupied) else { return nil }
+            return .init(current: n == cur, occupied: occupied)
+        }
+        return StatusBlock.Dots(dots: dots, free: engine.isFree(cur))
+    }
+
     private func updateStatus() {
+        var dotsChanged = false
+        if config.menuBarStatusQuiet {
+            let dots = workspaceDots()
+            dotsChanged = dots != statusBlock.dots
+            statusBlock.dots = dots
+        }
         // □ instead of ▦ (no grid) while the current workspace is free.
         let title = paused ? "\u{25A6} \u{23F8}"
             : "\(engine.isFree(engine.currentWorkspace) ? "\u{25A1}" : "\u{25A6}") \(engine.currentWorkspace)"
         if statusItem?.button?.title != title {
             statusItem?.button?.title = title
             updateStatusBlock()   // it shows the same text
+        } else if dotsChanged {
+            updateStatusBlock()
         }
     }
 

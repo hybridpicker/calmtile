@@ -72,6 +72,7 @@ tool at a time. [First steps](docs/first-steps.md) walks through the first ten m
 | `⌃⌥⇧←↑↓→` | swap with the neighbour |
 | `⌃⌥F` / `⌃⌥T` / `⌃⌥S` | fullscreen / float / flip split |
 | `⌃⌥B` | balance: all dividers back to the middle |
+| `⌃⌥N` | next window in the stack (`stackWhenFull`) |
 | `⌃⌥W` | close the window |
 | `⌘Return` | open a new Terminal window |
 | `⌘Space` / `⌃⌥Space` | applications / windows, apps, actions, themes |

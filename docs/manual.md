@@ -76,6 +76,7 @@ Default bindings. Every one of them can be changed or removed in the config (sec
 | `⌥-` / `⌥=` | shrink / grow the focused window along its split | |
 | `⌃⌥S`, `⌥J` | flip the split that holds the focused window | side by side becomes stacked and back |
 | `⌃⌥B` | balance: every divider of this workspace back to the middle | after resizing, both halves are equal again |
+| `⌃⌥N` | next window in the stack | with three windows on one tile, press it twice to see the third; outside a stack the key goes to the app |
 
 A divider stops where a neighbour cannot get any smaller, and the first press the other way moves it back.
 
@@ -176,6 +177,14 @@ workspace with room instead and calmtile switches there. In desktops mode it sta
 better place: the focused window split the other way, else the largest other tile with room for two. Four windows
 on a 1440 pt wide display so make a two by two grid instead of two 360 pt slivers. When no tile has room, the
 largest one is split, so the tiles shrink evenly. With both keys at 0 the focused window is always split.
+
+**Stacks (`stackWhenFull`).** With this key on, a window without room for a tile of its own goes on top of the focused
+one, and the other tiles keep their size. The same happens when a minimum size (section 7) fits in no arrangement. Tabs
+above the tile show every window in it, with app icon and app name; two windows of one app are numbered. A click on a
+tab, `⌃⌥N`, `⌘Tab` or the launcher brings a window to the front. Focus keys, swapping and dropping treat the stack as
+one tile. When a neighbour closes and there is room, stacked windows get tiles of their own again, the first tab
+first. The tabs go away over a fullscreen window, on a free workspace, while paused, while the tile is dragged and where
+a floating window lies over them.
 
 **After a restart of calmtile.** Tiles, divider positions, windows you floated yourself and free workspaces come
 back as they were, for every window that is still open; in parked mode windows also return to their workspaces.
@@ -292,6 +301,7 @@ reload, in an alert and in the log (`config: …`); `--print-config` writes the 
 | `backdrop` | false | a layer in the theme's background colour under the tiled windows, only while the desktop has some: macOS's rounded window corners then show a dark seam, not the wallpaper (the radius itself cannot be changed) |
 | `disableFourFingerGestures` | false | the trackpad's four-finger gestures (swipe between desktops, Mission Control, App Exposé, pinch) are off while calmtile runs; three-finger gestures stay. A system setting: the original values are saved in `~/.config/calmtile/gestures-backup.plist` and put back on quit or pause (`calmtile --restore-gestures` does it by hand) |
 | `bar` | false | a fixed bar along the top of the main display, as in Omarchy: workspaces on the left (current one bold and underlined, ones with windows bright, empty ones dim; a click goes there), day and time in the middle, battery on the right. The tiles start below it. Not over native fullscreen apps, hidden in Mission Control. With the menu bar set to hide, the bar covers the menu bar macOS slides in at the top edge, so the Apple menu and the status items (calmtile's too) are no longer reachable there: use the launcher (`⌘Space`) for calmtile's actions, "Quit calmtile" among them |
+| `stackWhenFull` | false | a window that would push a tile below `minTileWidth` × `minTileHeight` shares the focused one's tile, with tabs above ([stacks](#4-workspaces-in-detail)) |
 | `hideBarWhenMirrored` | true | while a display is mirrored (a projector showing the same picture) the bar, the `menuBarBackground` strip and the `menuBarStatus` block go away and the tiles take the bar's room; they come back when mirroring stops. `false` keeps the bar while mirrored |
 | `hideMenuBarWhenMirrored` | true | while a display is mirrored, macOS's own menu bar is set to hide (System Settings: "Automatically hide and show the menu bar": Always, and "Show menu bar in full screen" off, which otherwise keeps a black menu bar over an app in full screen), so the tiles and full-screen apps reach the top edge; the setting is put back when mirroring stops or calmtile quits. Your original value is kept in `~/.config/calmtile/menubar-backup.plist` meanwhile and restored at the next start after a crash. Settings that are already so are left alone |
 | `hideMenuBarInFullscreen` | true | macOS's "Show menu bar in full screen" is off while calmtile runs, so an app in macOS's own full screen (a video in a browser) has no black menu bar at the top; the pointer at the top edge still slides it in. Put back on quit; your original value is kept in the same `menubar-backup.plist`. `false` leaves the setting to you (and to `hideMenuBarWhenMirrored` while mirrored) |
@@ -301,6 +311,7 @@ reload, in an alert and in the log (`config: …`); `--print-config` writes the 
 | `cornerMasks` | 0 | radius in points (up to 40) of small corners in the backdrop's colour laid over each tile's corners, with `backdrop` on; 0 = off. For apps that paint their own corner instead of leaving it see-through (GTK 4 apps show a light patch there). A corner another window lies over is left alone; hidden while a window is dragged, over a fullscreen window, while paused and in Mission Control. A radius larger than an app's own corner cuts a sliver off it, so start small (about 10) |
 | `menuBarBackground` | off | `"#rrggbb"`: a solid colour behind the menu bar of the main display. Since macOS 26 the menu bar has no background and the wallpaper shows through it; with `"#000000"` it sits on calm black. Only while the menu bar is shown and `bar` is off (the bar covers that strip itself) |
 | `menuBarStatus` | false | calmtile draws its own status block over the right end of the menu bar: workspace (`▦ 1`), battery, date and time, evenly spaced, on the `menuBarBackground` colour (black without one). It covers every status item, the Control Center icon among them, which macOS 26 does not let you remove. On every desktop. A click on the workspace opens calmtile's menu; on battery, date and time it goes through to the status item underneath. Not with `bar` on, over a fullscreen app or in Mission Control |
+| `menuBarStatusQuiet` | false | the status block shows only the workspaces as dots (the bar is the one shown, faint dots have no windows, an outlined bar is a free workspace), date and time. The battery appears from 20 %, unless it charges, and a `systemStatus` figure when it turns orange or red. A click on the dots opens calmtile's menu |
 | `systemStatus` | `[]` | how busy the Mac is, any of `"cpu"`, `"memory"`, `"disk"`: drawn at the left end of the `menuBarStatus` block, read every 5 seconds (disk space every minute). `cpu` is the share of all cores in use, orange from 90 %; `memory` is Activity Monitor's "Memory Used" as a share of the installed memory, orange or red by macOS's memory pressure and not by the share, which is high on any Mac in use; `disk` is the free space as Finder counts it, orange below 10 % and red below 5 %. A click on the figures opens "This Mac", which is also a section of calmtile's menu: load, memory pressure, swap, disk, temperature and a way to Activity Monitor. The menu section works without `menuBarStatus`, the figures in the menu bar do not |
 | `mouseModifier` | `"cmd-alt"` | modifier for mouse move and resize, `""` = off |
 | `scratchpadApp` | `"Terminal"` | app opened by `⌃⌥Q` on an empty scratchpad |
@@ -320,7 +331,7 @@ equal comma period slash semicolon quote backslash backtick leftbracket rightbra
 ANSI positions, so a binding means the same key on every layout. A bare key without modifier is never bound.
 
 Actions: `workspace N`, `move-to-workspace N`, `focus <left|right|up|down>`, `swap <dir>`, `resize <dir>`,
-`resize-grow`, `resize-shrink`, `toggle-float`, `toggle-workspace-float`, `toggle-fullscreen`, `toggle-split`, `balance`,
+`resize-grow`, `resize-shrink`, `toggle-float`, `toggle-workspace-float`, `toggle-fullscreen`, `toggle-split`, `balance`, `stack-next`,
 `close`, `back-and-forth`, `move-workspace-to-monitor`, `scratchpad`, `move-to-scratchpad`, `launcher`,
 `app-launcher`, `theme <name>`, `theme-next`, `reload`, `pause`, `open <App name>`, `new-window <App name>`.
 
@@ -459,6 +470,7 @@ anything that needs the Accessibility grant, through `open -g -n -a ~/Applicatio
 | `--install-login`, `--uninstall-login` | write or remove the LaunchAgent |
 | `--restore-spotlight` | put the Spotlight categories back from the backup |
 | `--apply-spotlight` | switch Spotlight to applications only once, as `spotlightAppsOnly` does (test aid; undo with `--restore-spotlight`) |
+| `--dump-menu-extras` | the app and place of every status item in the menu bar; never the title |
 | `--dump-windows` | one line per window of every app: role, subrole, resizable, buttons, size; never the title |
 | `--post-key <combo>` | synthesize a key press for the running instance (test aid) |
 | `--post-drag x0 y0 x1 y1` | synthesize a left-button drag (test aid) |

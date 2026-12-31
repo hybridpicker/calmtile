@@ -39,6 +39,11 @@ public enum SystemLoad {
         return pressure >= 4 ? .critical : pressure >= 2 ? .warning : .normal
     }
 
+    /// The battery warns from 20 %, as macOS does; nothing to do while it charges.
+    public static func batteryLevel(percent: Int, charging: Bool) -> Level {
+        return charging ? .normal : percent <= 10 ? .critical : percent <= 20 ? .warning : .normal
+    }
+
     public static func diskLevel(free: Int64, total: Int64) -> Level {
         guard total > 0 else { return .normal }
         let share = Double(free) / Double(total)

@@ -35,7 +35,7 @@ again after each build.
   thread), `Controller.swift` (the loop that reconciles windows, applies the plan, handles actions, menu bar,
   mouse; the window listing of each tick runs on a serial queue of its own and the rest on the main thread), `Spaces.swift` (real desktops: window server calls, Mission Control through the Dock's
   accessibility tree, system shortcut state), `Launcher.swift`, `Config.swift`, `Border.swift`,
-  `Spotlight.swift`, `MenuBarHiding.swift` (macOS's menu bar while mirrored and over apps in full screen, with its backup), `StatusBlock.swift` (the block over the status items), `FixedLayer.swift` (the window server layer that keeps the bar and the block on every desktop, and the watch for Mission Control), `SystemStats.swift` (reads processor, memory and disk for it), `LoginItem.swift`, `Memory.swift` (reads and writes the saved arrangement and the minimum sizes), `Log.swift` (the log file), `Profile.swift` (the profile line),
+  `Spotlight.swift`, `MenuBarHiding.swift` (macOS's menu bar while mirrored and over apps in full screen, with its backup), `StatusBlock.swift` (the block over the status items), `MenuExtras.swift` (where those items are, from Accessibility), `StackTabs.swift` (the tabs above stacked windows), `FixedLayer.swift` (the window server layer that keeps the bar and the block on every desktop, and the watch for Mission Control), `SystemStats.swift` (reads processor, memory and disk for it), `LoginItem.swift`, `Memory.swift` (reads and writes the saved arrangement and the minimum sizes), `Log.swift` (the log file), `Profile.swift` (the profile line),
   `main.swift` (one-shot commands and test aids).
 
 ## Log and debugging
@@ -71,6 +71,8 @@ not trusted and gets nothing.
   window of every regular app: role, subrole, resizable, buttons, size and position, never the title.
   One-shot helpers see a placeholder instead of windows for Electron apps, whose accessibility tree is
   only built after `AXManualAccessibility` is switched on; the running instance has done that long before.
+- `--dump-menu-extras`, run the same way, prints the bundle id and frame of every status item. macOS 27 has no window per
+  item any more, so this is the way to see what the status block has to cover.
 - Real desktops: `--remove-desktop N` removes desktop N through Mission Control (undo for a desktop created
   by `⌘N`); `--dump-dock [depth]` prints the Dock's accessibility tree while Mission Control is open
   (identifiers, no window titles); `--probe-switch N` switches to desktop N with the direct window server
@@ -267,6 +269,7 @@ only with the desktops at rest; over `⌘2` and `⌘1` two seconds apart neither
 
 Not verified yet:
 
+- Stacks with real windows of many apps, across desktops and after a restart: the arrangement is covered by the self-test.
 - The number fading over on a switch (nobody has looked at it yet), and the `menuBarBackground` strip in the fixed
   layer under an app in full screen and in Mission Control.
 - Choosing a roomier tile for a new window, turning splits after a close and regrouping for minimum sizes with real

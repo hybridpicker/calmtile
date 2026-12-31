@@ -23,6 +23,17 @@ final class StatusBlock {
     private var fadingOut = false
     /// From the leftmost status item to the right edge, as last measured with the desktops at rest.
     private var statusItemsWidth: CGFloat = 0
+    /// The same on macOS 27, where the window list no longer has the status items.
+    private let extras = MenuExtras.Watch()
+    private var last: (workspace: String, settled: Bool)?
+
+    /// The workspaces as dots, for `quiet`.
+    struct Dots: Equatable {
+        struct Dot: Equatable { let current: Bool; let occupied: Bool }
+        var dots = [Dot]()
+        /// The current workspace is free (its windows float).
+        var free = false
+    }
 
     /// The part clicked and where its menu belongs: the top left corner, in screen coordinates.
     var onClick: ((Part, NSPoint) -> Void)?
@@ -39,6 +50,10 @@ final class StatusBlock {
         clickPanel.ignoresMouseEvents = false   // set explicitly, or clicks fall through where nothing is drawn
         clickPanel.contentView = clickView
         clickView.onClick = { [weak self] in self?.clicked(at: $0) }
+        extras.onChange = { [weak self] in
+            guard let self = self, self.panel.isVisible, !self.fadingOut, let l = self.last else { return }
+            self.show(workspace: l.workspace, settled: l.settled)
+        }
         overview.onChange = { [weak self] open in if open { self?.orderOut() } }   // the next `show` brings it back
     }
 
@@ -58,6 +73,19 @@ final class StatusBlock {
         didSet { panel.backgroundColor = color; view.background = color; view.needsDisplay = true }
     }
 
+    /// Only the workspaces, day and time; a figure or the battery appears when it runs short (`menuBarStatusQuiet`).
+    var quiet = false {
+        didSet { if quiet != oldValue { view.quiet = quiet; view.needsDisplay = true } }
+    }
+    var dots = Dots() {
+        didSet {
+            guard dots != oldValue else { return }
+            if quiet, panel.isVisible { view.crossfade() }
+            view.dots = dots
+            view.needsDisplay = true
+        }
+    }
+
     /// What of `system` is shown (`systemStatus`).
     var systemItems = [SystemLoad.Item]() {
         didSet { if systemItems != oldValue { view.systemItems = systemItems; view.needsDisplay = true } }
@@ -73,23 +101,28 @@ final class StatusBlock {
         guard let main = NSScreen.screens.first else { hide(); return }
         let menuBar = main.frame.maxY - main.visibleFrame.maxY
         guard menuBar > 0 else { hide(); return }
+        last = (workspace, settled)
         overview.start()
         if overview.isOpen() { orderOut(); return }
         if view.workspace != workspace {
-            if panel.isVisible { view.crossfade() }
+            if panel.isVisible, !quiet { view.crossfade() }
             view.workspace = workspace
             view.needsDisplay = true
         }
         if clockTimer == nil {
             refreshClock()
-            let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.refreshClock() }
+            extras.refresh()
+            let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+                self?.refreshClock()
+                self?.extras.refresh()
+            }
             RunLoop.main.add(t, forMode: .common)
             clockTimer = t
         }
         // From a little left of the leftmost status item (or as far as the contents need) to the right edge.
         let right = main.frame.maxX
         if settled { statusItemsWidth = right - (StatusBlock.leftmostStatusItem(on: main, menuBar: menuBar) ?? right) }
-        var left = right - max(statusItemsWidth, view.contentWidth()) - 8
+        var left = right - max(statusItemsWidth, extras.width ?? 0, view.contentWidth()) - 8
         // The status items move by a point or two with every workspace number and figure: the edge does not follow
         // that, it would twitch on each switch. The 8 points of room above take the small steps to the left.
         let shown = panel.frame
@@ -214,6 +247,8 @@ private final class StatusBlockView: NSView {
     var battery: StatusBlock.Battery?
     var systemItems = [SystemLoad.Item]()
     var system = SystemStats.Reading()
+    var quiet = false
+    var dots = StatusBlock.Dots()
     var background = NSColor.black
     private let foreground = NSColor.white
     private let spacing: CGFloat = 18
@@ -265,6 +300,37 @@ private final class StatusBlockView: NSView {
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
     }
 
+    /// The workspaces as an image: a bar for the one shown, dots for the others, faint without windows.
+    private func dotsImage() -> NSImage {
+        let dot: CGFloat = 6, bar: CGFloat = 18, gap: CGFloat = 6
+        let width = dots.dots.reduce(0) { $0 + ($1.current ? bar : dot) } + gap * CGFloat(max(0, dots.dots.count - 1))
+        let (all, free, ink) = (dots.dots, dots.free, foreground)
+        return NSImage(size: NSSize(width: max(1, width), height: dot), flipped: false) { _ in
+            var x: CGFloat = 0
+            for d in all {
+                let r = NSRect(x: x, y: 0, width: d.current ? bar : dot, height: dot)
+                ink.withAlphaComponent(d.current ? 1 : d.occupied ? 0.6 : 0.28).set()
+                if d.current && free {
+                    let p = NSBezierPath(roundedRect: r.insetBy(dx: 0.75, dy: 0.75), xRadius: 2.25, yRadius: 2.25)
+                    p.lineWidth = 1.5
+                    p.stroke()
+                } else {
+                    NSBezierPath(roundedRect: r, xRadius: dot / 2, yRadius: dot / 2).fill()
+                }
+                x += r.width + gap
+            }
+            return true
+        }
+    }
+
+    private func color(_ level: SystemLoad.Level) -> NSColor {
+        switch level {
+        case .normal: return foreground
+        case .warning: return .systemOrange
+        case .critical: return .systemRed
+        }
+    }
+
     /// One figure of `systemStatus`; nil while there is no reading yet.
     private func piece(_ item: SystemLoad.Item) -> Piece? {
         let name: String, text: String, widest: String, level: SystemLoad.Level
@@ -282,12 +348,8 @@ private final class StatusBlockView: NSView {
             (name, text, widest) = ("internaldrive", SystemStats.shortDisk(free), "")
             level = SystemLoad.diskLevel(free: free, total: total)
         }
-        let color: NSColor
-        switch level {
-        case .normal: color = foreground
-        case .warning: color = .systemOrange
-        case .critical: color = .systemRed
-        }
+        if quiet, level == .normal { return nil }
+        let color = self.color(level)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: color,
         ]
@@ -299,15 +361,20 @@ private final class StatusBlockView: NSView {
     private func pieces() -> [Piece] {
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground]
         var out = systemItems.compactMap { piece($0) }
-        if !workspace.isEmpty {
+        // Paused has no dots: the text says so.
+        if quiet, !dots.dots.isEmpty, !workspace.contains("\u{23F8}") {
+            out.append(Piece(symbol: dotsImage(), text: NSAttributedString(string: ""), part: .workspace))
+        } else if !workspace.isEmpty {
             let widest = ["\u{25A6} 0", "\u{25A1} 0"].map { ceil(NSAttributedString(string: $0, attributes: attrs).size().width) }.max() ?? 0
             out.append(Piece(text: NSAttributedString(string: workspace, attributes: attrs), minTextWidth: widest, part: .workspace))
         }
-        if let b = battery {
+        let batteryLevel = battery.map { SystemLoad.batteryLevel(percent: $0.percent, charging: $0.charging) } ?? .normal
+        if let b = battery, !quiet || batteryLevel != .normal {
+            let color = quiet ? self.color(batteryLevel) : foreground
             let name = b.charging ? "battery.100percent.bolt"
                 : "battery.\([0, 25, 50, 75, 100].min(by: { abs($0 - b.percent) < abs($1 - b.percent) }) ?? 100)percent"
-            out.append(Piece(symbol: symbol(name, foreground),
-                             text: NSAttributedString(string: SystemStats.percent(Double(b.percent) / 100), attributes: attrs)))
+            out.append(Piece(symbol: symbol(name, color),
+                             text: NSAttributedString(string: SystemStats.percent(Double(b.percent) / 100), attributes: [.font: font, .foregroundColor: color])))
         }
         if !clock.isEmpty { out.append(Piece(text: NSAttributedString(string: clock, attributes: attrs))) }
         return out
