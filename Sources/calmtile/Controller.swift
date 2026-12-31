@@ -891,6 +891,14 @@ final class Controller {
         statusBlock.show(workspace: statusItem?.button?.title ?? "\u{25A6} \(engine.currentWorkspace)", settled: settled)
     }
 
+    /// Only from one desktop to another that exists, and only with a menu bar in one colour (`menuBarBackground`): a
+    /// cover would stand out on a see-through one.
+    private func coverMenuBar(whileSwitchingTo n: Int) {
+        guard config.menuBarStatus, config.menuBarBackground != nil, Spaces.exists(n),
+              let from = Spaces.activeNumber(), from != n else { return }
+        statusBlock.coverMenuBar { Spaces.activeNumber() == n && Spaces.shownSpaces().count <= 1 }
+    }
+
     /// Plugging in a display sends several screen notifications within a second, and the mirror set is only
     /// complete after the last: look once things are quiet. On a change the next tick lays out the tiles again with
     /// or without the bar's room (`monitorsDirty`).
@@ -1506,6 +1514,7 @@ final class Controller {
                 }
             }
             fullscreenSpaces.showsDesktop(n)
+            coverMenuBar(whileSwitchingTo: n)
             if Spaces.switchTo(n) { desktopSwitched(to: n, after: 0.05); return }
             guard !creatingDesktop else { return }
             creatingDesktop = true

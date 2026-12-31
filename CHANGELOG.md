@@ -12,6 +12,12 @@
 - `systemStatus` takes `"gpu"`: how busy the graphics processor is, next to the processor and in "This Mac".
 - macOS 27: the `menuBarStatus` block covers every status item again. The window list no longer has them, so the block
   was only as wide as its own text and the leftmost items showed beside it; their places now come from Accessibility.
+- Desktops mode: with `menuBarStatus` and `menuBarBackground`, macOS's status items no longer pass by in the menu bar
+  while `⌘1…9` switches; the part left of the block is covered until the slide is over.
+- The `menuBarStatus` block keeps room for the item macOS adds while the screen is recorded or shared; it pushed the
+  leftmost status item out from under the block for up to 5 seconds.
+- macOS 27: the fixed layer that keeps the block in place was taken for unavailable, so the block was put in front
+  again on every update.
 - Desktops mode: a calmer top edge when switching with `⌘1…9`. The number in the `menuBarStatus` block changes with the
   key press and fades over; before, it jumped once the slide was over. Digits all take the same width and the block's
   left edge stays put, so the figures next to the number no longer twitch, and the block no

@@ -14,6 +14,9 @@ final class StatusBlock {
     private let panel: NSPanel
     /// Transparent, over the parts that take clicks: a window is click-through as a whole or not at all.
     private let clickPanel: NSPanel
+    /// The rest of the menu bar, only while a desktop switch is drawn (`coverMenuBar`).
+    private let cover: NSPanel
+    private var coverSerial = 0
     private let view = StatusBlockView()
     private let clickView = ClickView()
     private let overview = OverviewWatch()
@@ -25,6 +28,9 @@ final class StatusBlock {
     private var statusItemsWidth: CGFloat = 0
     /// The same on macOS 27, where the window list no longer has the status items.
     private let extras = MenuExtras.Watch()
+    /// macOS adds an item of its own while the screen is recorded or shared, which pushes the others 62 points to the
+    /// left at once; the leftmost one stuck out until the next measurement, up to 5 s later.
+    private static let indicatorRoom: CGFloat = 64
     private var last: (workspace: String, settled: Bool)?
 
     /// The workspaces as dots, for `quiet`.
@@ -49,6 +55,10 @@ final class StatusBlock {
         clickPanel.backgroundColor = .clear
         clickPanel.ignoresMouseEvents = false   // set explicitly, or clicks fall through where nothing is drawn
         clickPanel.contentView = clickView
+        cover = StatusBlock.makePanel()
+        cover.isOpaque = true
+        cover.ignoresMouseEvents = true
+        cover.animationBehavior = .none   // it zoomed in, and the menu bar showed at both ends meanwhile
         clickView.onClick = { [weak self] in self?.clicked(at: $0) }
         extras.onChange = { [weak self] in
             guard let self = self, self.panel.isVisible, !self.fadingOut, let l = self.last else { return }
@@ -70,7 +80,7 @@ final class StatusBlock {
     }
 
     var color = NSColor.black {
-        didSet { panel.backgroundColor = color; view.background = color; view.needsDisplay = true }
+        didSet { panel.backgroundColor = color; cover.backgroundColor = color; view.background = color; view.needsDisplay = true }
     }
 
     /// Only the workspaces, day and time; a figure or the battery appears when it runs short (`menuBarStatusQuiet`).
@@ -122,7 +132,8 @@ final class StatusBlock {
         // From a little left of the leftmost status item (or as far as the contents need) to the right edge.
         let right = main.frame.maxX
         if settled { statusItemsWidth = right - (StatusBlock.leftmostStatusItem(on: main, menuBar: menuBar) ?? right) }
-        var left = right - max(statusItemsWidth, extras.width ?? 0, view.contentWidth()) - 8
+        let items = max(statusItemsWidth, extras.width ?? 0)
+        var left = right - max(items > 0 ? items + StatusBlock.indicatorRoom : 0, view.contentWidth()) - 8
         // The status items move by a point or two with every workspace number and figure: the edge does not follow
         // that, it would twitch on each switch. The 8 points of room above take the small steps to the left.
         let shown = panel.frame
@@ -132,7 +143,7 @@ final class StatusBlock {
         let area = view.clickArea()
         let c = NSRect(x: r.minX + area.minX, y: r.minY, width: area.width, height: r.height)
         if clickPanel.frame != c { clickPanel.setFrame(c, display: true) }
-        if fadingOut { fadingOut = false; setAlpha(1) }
+        if fadingOut { fadingOut = false; setAlpha(1, of: panel) }
         // Without the fixed layer the panels are on one desktop only and have to follow to the next.
         if !panel.isVisible || !clickPanel.isVisible || (!inFixedLayer && !panel.isOnActiveSpace) { order() }
     }
@@ -147,20 +158,57 @@ final class StatusBlock {
         }
     }
 
+    /// Call right before a desktop switch. macOS slides the menu bars of both desktops through, and their status items
+    /// passed by in the open part left of the block. That part is covered until `arrived` says the slide is over (at
+    /// the latest after 1.5 s); then the app menus fade in again.
+    func coverMenuBar(until arrived: @escaping () -> Bool) {
+        guard panel.isVisible, !fadingOut, let main = NSScreen.screens.first else { return }
+        coverSerial += 1
+        let b = panel.frame
+        cover.setFrame(NSRect(x: main.frame.minX, y: b.minY, width: b.minX + 4 - main.frame.minX, height: b.height), display: true)   // 4: into the block's empty margin
+        setAlpha(1, of: cover)
+        cover.orderFrontRegardless()
+        guard FixedLayer.hold(cover) else { uncover(); return }   // it would slide along
+        waitForArrival(arrived, serial: coverSerial, deadline: Date().addingTimeInterval(1.5))
+    }
+
+    private func waitForArrival(_ arrived: @escaping () -> Bool, serial: Int, deadline: Date) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self = self, self.coverSerial == serial else { return }   // the next switch took over
+            guard arrived() || Date() > deadline else {
+                self.waitForArrival(arrived, serial: serial, deadline: deadline)
+                return
+            }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.12
+                self.cover.animator().alphaValue = 0
+            }, completionHandler: { [weak self] in
+                if self?.coverSerial == serial { self?.uncover() }
+            })
+        }
+    }
+
+    private func uncover() {
+        coverSerial += 1
+        if cover.isVisible { cover.orderOut(nil) }
+    }
+
     private func orderOut() {
+        uncover()
         for p in [panel, clickPanel] where p.isVisible { p.orderOut(nil) }
-        if fadingOut { fadingOut = false; setAlpha(1) }
+        if fadingOut { fadingOut = false; setAlpha(1, of: panel) }
     }
 
     /// At once, also when a fade is under way.
-    private func setAlpha(_ alpha: CGFloat) {
+    private func setAlpha(_ alpha: CGFloat, of window: NSWindow) {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
-            panel.animator().alphaValue = alpha
+            window.animator().alphaValue = alpha
         }
     }
 
     private func fadeOut() {
+        uncover()
         if clickPanel.isVisible { clickPanel.orderOut(nil) }
         guard panel.isVisible, !fadingOut else { return }
         fadingOut = true

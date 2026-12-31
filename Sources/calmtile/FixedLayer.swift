@@ -10,7 +10,8 @@ enum FixedLayer {
     private typealias SpaceCreate = @convention(c) (Int32, Int32, Int32) -> UInt64
     private typealias SetLevel = @convention(c) (Int32, UInt64, Int32) -> Int32
     private typealias ShowSpaces = @convention(c) (Int32, CFArray) -> Int32
-    private typealias AddWindows = @convention(c) (Int32, UInt64, CFArray, Int32) -> Int32
+    private typealias AddWindows = @convention(c) (Int32, UInt64, CFArray, Int32) -> Void
+    private typealias SpacesOf = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
 
     private static let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
     private static func symbol<T>(_ name: String, as: T.Type) -> T? {
@@ -18,6 +19,7 @@ enum FixedLayer {
         return unsafeBitCast(p, to: T.self)
     }
     private static let addWindows = symbol("SLSSpaceAddWindowsAndRemoveFromSpaces", as: AddWindows.self)
+    private static let spacesOf = symbol("SLSCopySpacesForWindows", as: SpacesOf.self)
 
     /// The layer, created once; nil when a call is missing.
     private static let space: (cid: Int32, sid: UInt64)? = {
@@ -33,11 +35,16 @@ enum FixedLayer {
         return (cid, sid)
     }()
 
-    /// Moves the window into the layer; false when that is not possible here.
+    /// Moves the window into the layer; false when that is not possible here. The call has no usable result (macOS 27
+    /// leaves a random number, which read as a failure on every call), so the window server is asked where it is.
     @discardableResult
     static func hold(_ window: NSWindow) -> Bool {
         guard let s = space, let add = addWindows, window.windowNumber > 0 else { return false }
-        return add(s.cid, s.sid, [NSNumber(value: window.windowNumber)] as CFArray, 0x7) == 0
+        let list = [NSNumber(value: window.windowNumber)] as CFArray
+        add(s.cid, s.sid, list, 0x7)
+        // 0xF: spaces of every type; the layer is not among the user's own (0x7).
+        let on = spacesOf?(s.cid, 0xF, list)?.takeRetainedValue() as? [NSNumber]
+        return on?.contains { $0.uint64Value == s.sid } ?? false
     }
 }
 
