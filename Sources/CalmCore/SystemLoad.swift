@@ -4,7 +4,7 @@ public enum SystemLoad {
     public enum Level: Equatable { case normal, warning, critical }
 
     /// What `systemStatus` may list, in the order it is drawn.
-    public enum Item: String, CaseIterable { case cpu, memory, disk }
+    public enum Item: String, CaseIterable { case cpu, gpu, memory, disk }
 
     /// The processor's tick counters since boot, over all cores. They are 32 bits wide and wrap around.
     public struct Ticks: Equatable {
@@ -32,6 +32,13 @@ public enum SystemLoad {
     }
 
     public static func cpuLevel(_ usage: Double) -> Level { return usage >= 0.9 ? .warning : .normal }
+
+    /// The busiest graphics processor, 0 to 1, from the drivers' percentages; nil when none reports one.
+    public static func gpuUsage(percentages: [Int]) -> Double? {
+        return percentages.max().map { Double(min(100, max(0, $0))) / 100 }
+    }
+
+    public static func gpuLevel(_ usage: Double) -> Level { return usage >= 0.9 ? .warning : .normal }
 
     /// From the kernel's memory pressure (1 normal, 2 warning, 4 critical), not from the share in use: macOS fills
     /// the memory on purpose, so a high share alone says nothing.

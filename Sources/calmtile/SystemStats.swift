@@ -1,13 +1,16 @@
 import Darwin
 import Foundation
+import IOKit
 import CalmCore
 
-/// Reads how busy the Mac is every few seconds for `systemStatus`: processor, memory, disk space. Runs only while
-/// something is listed there. Nothing is logged or stored.
+/// Reads how busy the Mac is every few seconds for `systemStatus`: processor, graphics, memory, disk space. Runs
+/// only while something is listed there. Nothing is logged or stored.
 final class SystemStats {
     struct Reading: Equatable {
         /// 0 to 1; nil until two readings exist.
         var cpu: Double?
+        /// 0 to 1; nil when the graphics driver reports nothing.
+        var gpu: Double?
         var memoryUsed: UInt64 = 0
         var memoryPressure = 1
         /// Free space as Finder counts it (what macOS can purge included) and the size of the volume; nil until read.
@@ -48,6 +51,7 @@ final class SystemStats {
             if let before = lastTicks { r.cpu = SystemLoad.cpuUsage(from: before, to: now) ?? r.cpu }
             lastTicks = now
         }
+        r.gpu = SystemLoad.gpuUsage(percentages: gpuPercentages())
         if let used = memoryUsed() { r.memoryUsed = used }
         r.memoryPressure = SystemStats.sysctlInt("kern.memorystatus_vm_pressure_level") ?? 1
         publish(r)
@@ -88,6 +92,21 @@ final class SystemStats {
         guard ok == KERN_SUCCESS else { return nil }
         let t = info.cpu_ticks   // CPU_STATE_USER, _SYSTEM, _IDLE, _NICE
         return SystemLoad.Ticks(user: t.0, system: t.1, idle: t.2, nice: t.3)
+    }
+
+    /// "Device Utilization %" of every graphics processor, as its driver publishes it in the I/O registry.
+    private func gpuPercentages() -> [Int] {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) == KERN_SUCCESS else { return [] }
+        defer { IOObjectRelease(iterator) }
+        var out = [Int]()
+        while case let service = IOIteratorNext(iterator), service != 0 {
+            defer { IOObjectRelease(service) }
+            let stats = IORegistryEntryCreateCFProperty(service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? [String: Any]
+            if let share = stats?["Device Utilization %"] as? Int { out.append(share) }
+        }
+        return out
     }
 
     private func memoryUsed() -> UInt64? {
@@ -132,6 +151,7 @@ final class SystemStats {
         var loads = [Double](repeating: 0, count: 3)
         let load = getloadavg(&loads, 3) > 0 ? String(format: "load %.1f on %d cores", locale: Locale.current, loads[0], ProcessInfo.processInfo.activeProcessorCount) : nil
         out.append((["CPU: " + (r.cpu.map(SystemStats.percent) ?? "\u{2026}")] + [load].compactMap { $0 }).joined(separator: ", "))
+        if let gpu = r.gpu { out.append("GPU: " + SystemStats.percent(gpu)) }
         let pressure: String
         switch SystemLoad.memoryLevel(pressure: r.memoryPressure) {
         case .normal: pressure = "normal"

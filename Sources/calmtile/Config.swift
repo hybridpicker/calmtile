@@ -179,7 +179,7 @@ struct Config {
     var menuBarStatus = false
     /// The status block shows only the workspaces as dots, day and time; battery and `systemStatus` when one runs short.
     var menuBarStatusQuiet = false
-    /// How busy the Mac is, in the status block and in calmtile's menu: "cpu", "memory", "disk". Empty: off.
+    /// How busy the Mac is, in the status block and in calmtile's menu: "cpu", "gpu", "memory", "disk". Empty: off.
     var systemStatus: [SystemLoad.Item] = []
     /// A fixed bar along the top of the main display (Omarchy's Waybar): workspaces, day and time, battery.
     /// The tiles start below it.

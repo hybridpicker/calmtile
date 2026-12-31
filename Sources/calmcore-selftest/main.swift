@@ -1191,6 +1191,9 @@ do {
     check(SystemLoad.memoryUsed(internalPages: 1, purgeablePages: 2, wiredPages: 3, compressorPages: 0, pageSize: 1) == 3,
           "more purgeable than internal pages does not underflow")
     check(SystemLoad.cpuLevel(0.89) == .normal && SystemLoad.cpuLevel(0.9) == .warning, "the processor warns from 90 %")
+    check(SystemLoad.gpuUsage(percentages: [25, 40]) == 0.4 && SystemLoad.gpuUsage(percentages: [120]) == 1
+          && SystemLoad.gpuUsage(percentages: []) == nil, "the busiest graphics processor counts; none reporting gives no figure")
+    check(SystemLoad.gpuLevel(0.89) == .normal && SystemLoad.gpuLevel(0.9) == .warning, "the graphics processor warns from 90 %")
     check([1, 2, 4].map { SystemLoad.memoryLevel(pressure: $0) } == [.normal, .warning, .critical], "memory follows the kernel's pressure")
     check([21, 20, 10].map { SystemLoad.batteryLevel(percent: $0, charging: false) } == [.normal, .warning, .critical]
           && SystemLoad.batteryLevel(percent: 5, charging: true) == .normal, "the battery warns from 20 %, not while it charges")

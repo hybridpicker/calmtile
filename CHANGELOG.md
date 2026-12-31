@@ -9,6 +9,7 @@
   of their own again. Stacks survive a restart of calmtile.
 - New `"menuBarStatusQuiet"` (default `false`): the status block shows only the workspaces as dots, day and time. The
   battery and the `systemStatus` figures appear when one of them runs short.
+- `systemStatus` takes `"gpu"`: how busy the graphics processor is, next to the processor and in "This Mac".
 - macOS 27: the `menuBarStatus` block covers every status item again. The window list no longer has them, so the block
   was only as wide as its own text and the leftmost items showed beside it; their places now come from Accessibility.
 - Desktops mode: a calmer top edge when switching with `⌘1…9`. The number in the `menuBarStatus` block changes with the

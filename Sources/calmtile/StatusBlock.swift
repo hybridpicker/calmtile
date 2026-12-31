@@ -339,6 +339,10 @@ private final class StatusBlockView: NSView {
             guard let cpu = system.cpu else { return nil }
             (name, text, widest) = ("cpu", SystemStats.percent(cpu), SystemStats.percent(0.88))
             level = SystemLoad.cpuLevel(cpu)
+        case .gpu:
+            guard let gpu = system.gpu else { return nil }
+            (name, text, widest) = ("cube", SystemStats.percent(gpu), SystemStats.percent(0.88))
+            level = SystemLoad.gpuLevel(gpu)
         case .memory:
             guard system.memoryUsed > 0 else { return nil }
             (name, text, widest) = ("memorychip", SystemStats.percent(system.memoryShare), SystemStats.percent(0.88))
