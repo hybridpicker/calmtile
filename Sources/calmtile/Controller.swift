@@ -884,9 +884,10 @@ final class Controller {
     }
 
     /// calmtile's status block over the menu bar's status items (`menuBarStatus`). Not over a fullscreen app's
-    /// Space or Mission Control, where the menu bar is not shown in its place.
+    /// Space or Mission Control, where the menu bar is not shown in its place, nor over a game's window that covers it.
     private func updateStatusBlock() {
-        guard config.menuBarStatus, !barShown, menuBarExtrasShown, !overview, !Spaces.fullscreenSpaceActive() else { statusBlock.hide(); return }
+        guard config.menuBarStatus, !barShown, menuBarExtrasShown, !overview, !Spaces.fullscreenSpaceActive(),
+              !Windows.menuBarCovered() else { statusBlock.hide(); return }
         let settled = !config.useSpaces || (Date().timeIntervalSince(switchedAt) > 0.8 && Spaces.shownSpaces().count <= 1)
         statusBlock.show(workspace: statusItem?.button?.title ?? "\u{25A6} \(engine.currentWorkspace)", settled: settled)
     }

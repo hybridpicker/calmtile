@@ -1106,6 +1106,13 @@ do {
     check(BarVisibility.hidesMenuBar(enabled: true, mirrored: true), "the macOS menu bar hides while mirrored")
     check(!BarVisibility.hidesMenuBar(enabled: true, mirrored: false), "and is given back after")
     check(!BarVisibility.hidesMenuBar(enabled: false, mirrored: true), "unless hideMenuBarWhenMirrored is false")
+    // A game in a window without borders, as measured: level 25 over the whole display, the menu bar is on 24.
+    let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    func covered(_ r: CGRect, _ level: Int) -> Bool { return BarVisibility.menuBarCovered(by: r, level: level, screen: screen, menuBarLevel: 24) }
+    check(covered(screen, 25), "a game's window over the whole screen covers the menu bar")
+    check(!covered(screen, 0), "a window of that size under the menu bar does not")
+    check(!covered(CGRect(x: 406, y: 256, width: 628, height: 385), 25), "nor a small one above it, as while the game loads")
+    check(!covered(CGRect(x: 1440, y: 0, width: 2560, height: 1440), 25), "nor one on another display")
 }
 
 // The menu bar preferences: what is written and what the backup holds, step by step.

@@ -59,8 +59,8 @@ open ~/Applications/calmtile.app
 ```
 
 On the first start, allow calmtile under System Settings → Privacy & Security → **Accessibility** (and
-**Input Monitoring** if macOS asks), then start it again. Without an "Apple Development" certificate the build
-is signed ad hoc, and macOS asks for Accessibility again after every rebuild. Run only one hotkey or tiling
+**Input Monitoring** if macOS asks), then start it again. Without an "Apple Development" or
+"Developer ID Application" certificate the build is signed ad hoc, and macOS asks for Accessibility again after every rebuild. Run only one hotkey or tiling
 tool at a time. [First steps](docs/first-steps.md) walks through the first ten minutes.
 
 ## Keys

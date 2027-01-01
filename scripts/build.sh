@@ -55,10 +55,31 @@ PLIST
 
 # Sign with a stable identity when one exists (override with CALMTILE_SIGN_ID): macOS then keeps the
 # Accessibility permission across rebuilds. An ad-hoc signature changes every build and loses it.
-SIGN_ID="${CALMTILE_SIGN_ID:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}"
-if [ -n "$SIGN_ID" ]; then
-  codesign --force --sign "$SIGN_ID" "$APP"
+# `security find-identity -v` also lists certificates that Apple has revoked. macOS reports an app signed with one
+# as malware and moves it to the Trash, so every signature is checked and the next certificate tried.
+if [ -n "${CALMTILE_SIGN_ID:-}" ]; then
+  CANDIDATES="$CALMTILE_SIGN_ID"
 else
+  IDENTITIES="$(security find-identity -v -p codesigning)"
+  CANDIDATES="$(awk '/Developer ID Application/ {print $2}' <<<"$IDENTITIES"; awk '/Apple Development/ {print $2}' <<<"$IDENTITIES")"
+fi
+SIGNED=
+while IFS= read -r id; do
+  [ -n "$id" ] || continue
+  codesign --force --timestamp=none --sign "$id" "$APP"
+  if [[ "$(spctl -a "$APP" 2>&1 || true)" == *CERT_REVOKED* ]]; then
+    echo "certificate $id is revoked, not used" >&2
+    continue
+  fi
+  SIGNED="$id"
+  break
+done <<<"$CANDIDATES"
+if [ -z "$SIGNED" ]; then
+  if [ -n "${CALMTILE_SIGN_ID:-}" ]; then
+    rm -rf "$APP"
+    echo "CALMTILE_SIGN_ID names a revoked certificate" >&2
+    exit 1
+  fi
   echo "no signing identity found: ad-hoc signature (Accessibility must be re-granted after each build)"
   codesign --force --sign - "$APP"
 fi

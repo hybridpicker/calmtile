@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `scripts/build.sh` no longer signs with a certificate that Apple has revoked; macOS reported such a build as malware
+  and moved it to the Trash. A "Developer ID Application" certificate is now preferred over "Apple Development", which
+  means allowing calmtile under Accessibility once more.
+- The `menuBarStatus` block no longer stays on top of a game that fills the screen with a window without borders instead
+  of macOS's own full screen.
 - New `"stackWhenFull"` (default `false`): a window that would push a tile below `minTileWidth` × `minTileHeight`, or
   whose minimum size fits in no arrangement, shares the focused window's tile instead of making the others smaller,
   floating or going to another workspace. Tabs above the tile name every window in it (app icon and name, no

@@ -565,6 +565,21 @@ enum Windows {
         return n >= 2
     }
 
+    /// The app in front has laid a window over the whole main display, menu bar included (`BarVisibility`). Only the
+    /// app in front: others keep clear windows of that size up there for good (dimmers, drawing tools).
+    static func menuBarCovered() -> Bool {
+        guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, let main = NSScreen.screens.first else { return false }
+        Profile.ws()
+        guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID),
+              let list = (raw as NSArray) as? [[String: Any]] else { return false }
+        let screen = CGRect(origin: .zero, size: main.frame.size)   // both count from the top left of the main display
+        return list.contains { w in
+            guard (w["kCGWindowOwnerPID"] as? Int) == Int(front), let level = w["kCGWindowLayer"] as? Int,
+                  let b = w["kCGWindowBounds"] as? [String: Any], let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
+            return BarVisibility.menuBarCovered(by: r, level: level, screen: screen, menuBarLevel: Int(CGWindowLevelForKey(.mainMenuWindow)))
+        }
+    }
+
     /// Topmost normal window under `p` (Accessibility coordinates), front to back.
     static func windowID(at p: CGPoint) -> WindowID? {
         guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID),
